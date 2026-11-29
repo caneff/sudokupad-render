@@ -29,7 +29,9 @@ A triple `(source, png, actions)` is a state render: the action strings go throu
 SudokuPad's own `act` after the puzzle loads and its dialogs close, then a deselect, so the
 app draws its blue digits, centre (`cd:`) and corner (`pm:`) marks and solver colours
 (`co:`, palette `0`-`9`, `a`-`t`). `sl:` adds to the selection, so deselect (`ds`) between
-cells. A state render also sets `setting-outlinesondigits=1` and
+cells. Rows and columns index the puzzle's whole cell array, outside
+cells included: on a puzzle with a row and column of outside cells above and left of the
+core, the core's top-left cell is `r2c2`. A state render also sets `setting-outlinesondigits=1` and
 `setting-conflictchecker=0`. An unknown action, a selection off the board, a colour outside
 the palette, or a mark, colour or clear with nothing selected fails the render, naming the
 output and the action, and writes no PNG. An action the app takes that changes nothing (a
