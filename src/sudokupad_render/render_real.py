@@ -5,7 +5,9 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from sudokupad_render import codec
 
@@ -35,46 +37,49 @@ def scl_file(png):
     return Path(png).with_suffix(".scl.txt")
 
 
-def _shot(shot):
-    """A shot as `(src, png, actions)`: a `(src, png)` pair is a plain render, with no actions."""
-    src, png, *rest = shot
-    return Path(src), Path(png), (rest[0] if rest else None)
+class Shot(NamedTuple):
+    """One render: `src` drawn to `png`, after `actions` when it is a state render (`actions` not None)."""
+
+    src: Path
+    png: Path
+    actions: Sequence[str] | None = None
+
+    @classmethod
+    def of(cls, shot: Sequence) -> Shot:
+        """A `(src, png)` pair or `(src, png, actions)` triple as a `Shot`."""
+        src, png, *actions = shot
+        return cls(Path(src), Path(png), *actions)
+
+    @property
+    def is_link(self) -> bool:
+        return self.src.name.endswith(".url.txt")
 
 
-def _batch_args(batch):
-    """How one launch is handed its batch, as `(argv tail, stdin)`: src/out pairs on the command line, or, when a
-    shot carries actions, the whole batch as `--requests` JSON on stdin."""
-    if all(actions is None for _, _, actions in batch):
-        return [str(x) for src, png, _ in batch for x in (src, png)], None
-    requests = [
-        {
-            "src": str(src),
-            "out": str(png),
-            **({} if actions is None else {"actions": list(actions)}),
-        }
-        for src, png, actions in batch
-    ]
-    return ["--requests", "-"], json.dumps(requests)
-
-
-def _launches(shots, grid, viewbox):
-    """The launches that draw `shots`, each as `(argv, pngs, stdin)`. `--local` applies to a whole launch, so the
-    scl sources go in one warm browser and the links in another; a `.json` source is drawn from its `scl_file`."""
-    local, links = [], []
-    for src, png, actions in map(_shot, shots):
-        if src.name.endswith(".url.txt"):
-            links.append((src, png, actions))
-        else:
-            source = scl_file(png) if src.name.endswith(".json") else src
-            local.append((source, png, actions))
+def _launches(
+    shots: list[Shot], grid: bool, viewbox: bool
+) -> list[tuple[list[str], list[Path], str]]:
+    """The launches that draw `shots`, each as `(argv, pngs, stdin)`: the batch goes on stdin as `--requests`
+    JSON. `--local` applies to a whole launch, so the scl sources go in one warm browser and the links in
+    another; a `.json` source is drawn from its `scl_file`."""
+    local = [s for s in shots if not s.is_link]
+    links = [s for s in shots if s.is_link]
     shared = ["--viewbox"] if viewbox else []
     batches = ((["--local", *(["--grid"] if grid else [])], local), ([], links))
     launches = []
     for flags, batch in batches:
         if batch:
-            tail, stdin = _batch_args(batch)
-            argv = ["node", str(SCRIPT), *flags, *shared, *tail]
-            launches.append((argv, [png for _, png, _ in batch], stdin))
+            requests = [
+                {
+                    "src": str(
+                        scl_file(s.png) if s.src.name.endswith(".json") else s.src
+                    ),
+                    "out": str(s.png),
+                    **({} if s.actions is None else {"actions": list(s.actions)}),
+                }
+                for s in batch
+            ]
+            argv = ["node", str(SCRIPT), *flags, *shared, "--requests", "-"]
+            launches.append((argv, [s.png for s in batch], json.dumps(requests)))
     return launches
 
 
@@ -100,7 +105,7 @@ def _sha256(path: Path) -> str:
 
 
 def _cache_key(
-    source: Path, actions: list[str], *, local: bool, grid: bool
+    source: Path, actions: Sequence[str], *, local: bool, grid: bool
 ) -> str | None:
     """What names a state render in the cache: the puzzle source's text, the actions, the flags that choose its
     settings, and the HAR and renderer it is drawn with (the renderer's code decides the settings each flag
@@ -141,31 +146,31 @@ def _cached(key: str, png: Path, *, viewbox: bool) -> list[tuple[Path, Path]]:
 def screenshot(shots, *, grid=False, viewbox=False):
     """Draw each `(source, png)` pair of `shots`: the one place the Node renderer is launched. A shot may be a
     triple `(source, png, actions)`, a state render: `actions` is a list of SudokuPad action strings (`sl:r5c1`,
-    `vl:5`, `cd:3`, `pm:2`, `co:q`, `ds`) applied before the screenshot, and an action the app would not take fails
-    the render naming it. A state render is cached (`cache_dir()`), keyed by its inputs: one drawn before is
+    `vl:5`, `cd:3`, `pm:2`, `co:q`, `ds`) applied before the screenshot. An unknown action, a selection off the
+    board, a colour outside the palette (`0`-`9`, `a`-`t`) or an action that needs a selection made with none fails
+    the render naming it; an action the app takes but that changes nothing (a digit typed over a given) does not. A state render is cached (`cache_dir()`), keyed by its inputs: one drawn before is
     copied from there, and when every shot is, nothing is launched. A source is a
     `.url.txt` (a load link), a `.json` (a decoded puzzle, whose scl is left at `scl_file(png)`) or else an scl
     file. `grid` keeps SudokuPad's cell grid on the sources that are not links (a link keeps its own setting);
     `viewbox` also writes each board's viewBox to `viewbox_file(png)`. Raises `RenderError` at the first output that fails: a failed pair leaves
     no png and its launch stops there, so that output is the first of the launch without one."""
     misses, keys = [], {}
-    for src, png, actions in map(_shot, shots):
-        source = src
-        if src.name.endswith(".json"):
-            source = scl_file(png)
-            source.write_text(codec.dump_scl(json.loads(src.read_text())))
+    for shot in map(Shot.of, shots):
+        source = shot.src
+        if source.name.endswith(".json"):
+            source = scl_file(shot.png)
+            source.write_text(codec.dump_scl(json.loads(shot.src.read_text())))
         key = None
-        if actions is not None:
-            local = not src.name.endswith(".url.txt")
-            key = _cache_key(source, actions, local=local, grid=grid)
+        if shot.actions is not None:
+            key = _cache_key(source, shot.actions, local=not shot.is_link, grid=grid)
         if key:
-            entry = _cached(key, png, viewbox=viewbox)
+            entry = _cached(key, shot.png, viewbox=viewbox)
             if all(cached.is_file() for cached, _ in entry):
                 for cached, out in entry:
                     _copy_atomic(cached, out)
                 continue
-            keys[png] = key
-        misses.append((src, png, actions))
+            keys[shot.png] = key
+        misses.append(shot)
     if not misses:
         return
     env = node_env()

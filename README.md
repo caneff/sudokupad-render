@@ -30,8 +30,10 @@ SudokuPad's own `act` after the puzzle loads and its dialogs close, then a desel
 app draws its blue digits, centre (`cd:`) and corner (`pm:`) marks and solver colours
 (`co:`, palette `0`-`9`, `a`-`t`). `sl:` adds to the selection, so deselect (`ds`) between
 cells. A state render also sets `setting-outlinesondigits=1` and
-`setting-conflictchecker=0`. An unknown action, a selection off the board or a mark with
-nothing selected fails the render, naming the output and the action, and writes no PNG.
+`setting-conflictchecker=0`. An unknown action, a selection off the board, a colour outside
+the palette, or a mark, colour or clear with nothing selected fails the render, naming the
+output and the action, and writes no PNG. An action the app takes that changes nothing (a
+digit typed over a given) is not caught.
 
 Each request loads on a fresh page in its own browser context. State renders are cached
 under `~/.cache/sudokupad-render/` (`$SUDOKUPAD_RENDER_CACHE` moves it), keyed by the

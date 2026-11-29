@@ -17,13 +17,14 @@ from sudokupad_render import codec, render_real
 from sudokupad_render.testkit import (
     ENV,
     SCRIPT,
+    STATE_FIXTURE,
     needs_app,
     needs_node,
     needs_playwright,
     rgba,
 )
 
-FIXTURE = Path(__file__).parent / "fixtures" / "state" / "white-dot.json"
+FIXTURE = STATE_FIXTURE
 CELL = 64  # svg units per cell; the grid's corner is at 0,0
 
 
@@ -36,29 +37,29 @@ class Board:
     data: bytes
     viewbox: tuple[float, float, float, float]
 
-    def pixel(self, x: float, y: float) -> tuple[int, int, int]:
-        """The colour at svg point (x, y)."""
+    def to_pixel(self, x: float, y: float) -> tuple[int, int]:
+        """The pixel under svg point (x, y)."""
         vx, vy, vw, vh = self.viewbox
-        px = int((x - vx) / vw * self.width)
-        py = int((y - vy) / vh * self.height)
+        return int((x - vx) / vw * self.width), int((y - vy) / vh * self.height)
+
+    def rgb(self, px: int, py: int) -> tuple[int, int, int]:
         i = (py * self.width + px) * 4
         r, g, b = self.data[i : i + 3]
         return r, g, b
+
+    def pixel(self, x: float, y: float) -> tuple[int, int, int]:
+        """The colour at svg point (x, y)."""
+        return self.rgb(*self.to_pixel(x, y))
 
     def count(
         self, predicate: Callable[[tuple[int, int, int]], bool], row: int, col: int
     ) -> int:
         """How many pixels of cell r<row>c<col> (1-based) satisfy `predicate`."""
-        vx, vy, vw, vh = self.viewbox
-        x0 = int(((col - 1) * CELL - vx) / vw * self.width)
-        y0 = int(((row - 1) * CELL - vy) / vh * self.height)
-        side = int(CELL / vw * self.width)
-        n = 0
-        for py in range(y0, y0 + side):
-            for px in range(x0, x0 + side):
-                i = (py * self.width + px) * 4
-                n += predicate((self.data[i], self.data[i + 1], self.data[i + 2]))
-        return n
+        x0, y0 = self.to_pixel((col - 1) * CELL, (row - 1) * CELL)
+        x1, y1 = self.to_pixel(col * CELL, row * CELL)
+        return sum(
+            predicate(self.rgb(px, py)) for py in range(y0, y1) for px in range(x0, x1)
+        )
 
 
 def board(png: Path) -> Board:
@@ -146,22 +147,31 @@ def test_a_batch_renders_each_request_in_its_own_state(tmp_path: Path) -> None:
 @needs_app
 @needs_playwright
 @pytest.mark.parametrize(
-    ("action", "reason"),
+    ("lead", "action", "reason"),
     [
-        ("zz:1", "is not a SudokuPad action"),
-        ("sl:r9c9", "selects a cell off the board"),
-        ("sl:r1c1r5c1", "selects a cell off the board"),
-        ("vl:2", "has no cell selected"),
+        ("ds", "zz:1", "is not a SudokuPad action"),
+        ("ds", "sl:r9c9", "selects a cell off the board"),
+        ("ds", "sl:r1c1r5c1", "selects a cell off the board"),
+        ("ds", "vl:2", "has no cell selected"),
+        ("ds", "cl", "has no cell selected"),
+        ("sl:r2c2", "co:Z", "is not a solver colour (0-9, a-t)"),
     ],
-    ids=["unknown", "off-board", "partly-off-board", "nothing-selected"],
+    ids=[
+        "unknown",
+        "off-board",
+        "partly-off-board",
+        "nothing-selected",
+        "clear-nothing-selected",
+        "off-palette",
+    ],
 )
 def test_a_bad_action_fails_the_batch_naming_the_request_and_the_action(
-    tmp_path: Path, action: str, reason: str
+    tmp_path: Path, lead: str, action: str, reason: str
 ) -> None:
     good, bad = tmp_path / "good.png", tmp_path / "bad.png"
     with pytest.raises(render_real.RenderError) as e:
         render_real.screenshot(
-            [(FIXTURE, good, ["sl:r3c1", "vl:2"]), (FIXTURE, bad, ["ds", action])],
+            [(FIXTURE, good, ["sl:r3c1", "vl:2"]), (FIXTURE, bad, [lead, action])],
             grid=True,
         )
     assert e.value.png == bad
@@ -192,8 +202,9 @@ def run_command(*args: str, stdin: str | None = None) -> CompletedProcess[str]:
         ([], "[]", "needs a non-empty JSON list"),
         ([], '[{"src": "a", "out": "b", "actions": "vl:1"}]', "entry 1 is not"),
         ([], '[{"src": "a"}]', "entry 1 is not"),
+        ([], '[{"out": "b"}]', "entry 1 is not"),
     ],
-    ids=["pairs-beside", "empty", "actions-not-a-list", "no-out"],
+    ids=["pairs-beside", "empty", "actions-not-a-list", "no-out", "no-src"],
 )
 def test_the_command_refuses_a_malformed_batch_before_launching(
     args: list[str], stdin: str, message: str

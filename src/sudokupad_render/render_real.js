@@ -102,11 +102,14 @@ const settingsFor = ({ local, grid, actions }) => [
 ];
 
 // Apply `actions` through SudokuPad's `Puzzle.act`, the path typing takes, then deselect. `act` accepts an
-// unknown action, a cell off the board or a mark with nothing selected without a word (it logs and draws
-// nothing), so each action is checked first and the first bad one fails the render naming it.
+// unknown action, a cell off the board, a colour outside the palette or a mark with nothing selected without a
+// word (it logs, draws nothing or draws grey), so each action is checked first and the first bad one fails the
+// render naming it. An action the app takes that changes nothing (a digit over a given) is not caught.
+const PALETTE = /^[0-9a-t]$/;   // the solver colours, `co:0`-`co:9` and `co:a`-`co:t`
 async function applyActions(pg, actions) {
-  const bad = await pg.evaluate(actions => {
+  const bad = await pg.evaluate(([actions, palette]) => {
     const P = Framework.app.puzzle;
+    palette = new RegExp(palette);
     const why = a => {
       const [type, arg] = Replay.parseActA(a), kind = Puzzle.ActionShortToLong[type];
       if (!kind) return 'is not a SudokuPad action';
@@ -114,7 +117,8 @@ async function applyActions(pg, actions) {
         const named = Puzzle.resolveRC(arg).length;
         if (!named || P.parseCells(arg).length < named) return 'selects a cell off the board';
       }
-      if (['value', 'candidates', 'pencilmarks', 'colour'].includes(kind) && !P.selectedCells.length) return 'has no cell selected';
+      if (['value', 'candidates', 'pencilmarks', 'colour', 'clear'].includes(kind) && !P.selectedCells.length) return 'has no cell selected';
+      if (kind === 'colour' && !palette.test(arg)) return 'is not a solver colour (0-9, a-t)';
       return null;
     };
     for (const [i, a] of actions.entries()) {
@@ -125,7 +129,7 @@ async function applyActions(pg, actions) {
     }
     P.act('ds');
     return null;
-  }, actions);
+  }, [actions, PALETTE.source]);
   if (bad) throw new Error(`action ${bad.i + 1}, ${JSON.stringify(bad.a)}, ${bad.reason}`);
 }
 
@@ -263,7 +267,7 @@ function parseArgs(argv) {
 // The batch: `--requests`' JSON list, else the src/out pairs. Throws naming what is wrong with it.
 function readRequests(opts, args) {
   if (opts.requests === undefined) {
-    if (args.length < 2 || args.length % 2) throw new Error('');
+    if (args.length < 2 || args.length % 2) throw new Error('give src/out pairs, or the batch with --requests');
     return Array.from({ length: args.length / 2 }, (_, i) => ({ src: args[2 * i], out: args[2 * i + 1] }));
   }
   if (args.length) throw new Error(`--requests takes the whole batch, so no src/out pair goes beside it: ${args.join(' ')}`);
