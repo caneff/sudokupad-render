@@ -1,0 +1,52 @@
+[project]
+name = "sudokupad-render"
+version = "0.1.0"
+description = "SudokuPad's offline renderer: draw a puzzle, or a solver state on it, from the HAR-replayed app"
+readme = "README.md"
+authors = [
+    { name = "Chris Neffshade", email = "5097759+caneff@users.noreply.github.com" }
+]
+requires-python = ">=3.14"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.11.14,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.23",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "ty>=0.0.112",
+]
+
+# No strict mode. error-on-warning is the churn-proof strictness lever (beta:
+# don't hardcode a per-rule bump list — new releases would break it).
+[tool.ty.environment]
+python-version = "3.14"
+root = ["./src"]
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[[tool.ty.overrides]]
+include = ["**/*_test.py"]
+
+[tool.ty.overrides.rules]
+deprecated = "ignore"  # tests exercise deprecated APIs on purpose
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers --strict-config"
+xfail_strict = true
+testpaths = ["src"]
+python_files = ["*_test.py"]
+
+[tool.coverage.run]
+branch = true
+
+# Keep the interleaved *_test.py files out of the built wheel.
+[tool.uv.build-backend]
+source-exclude = ["**/*_test.py"]

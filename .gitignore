@@ -1,0 +1,29 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+.venv/
+
+.ruff_cache/
+.pytest_cache/
+.ty_cache/
+.coverage
+htmlcov/
+
+.vscode/
+.idea/
+.DS_Store
+
+__marimo__/
+
+# SudokuPad recordings are its closed-source code: never in any repo (AGENTS.md)
+*.har
+*.har.lock
+
+# render output and session scratch
+out/
+.scratch/
+.claude/

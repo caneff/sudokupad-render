@@ -1,0 +1,18 @@
+# Lint and format config for the package (setup-python-repo's select).
+line-length = 88
+
+[lint]
+# Curated allowlist (predictable gate > maximal). NOT select=["ALL"].
+select = [
+  "E", "F", "I", "B", "UP",       # errors, pyflakes, imports, bugbear, pyupgrade
+  "SIM", "RUF",                   # simplify, ruff-native
+  "C4", "PIE", "PERF",            # comprehensions, misc, perf
+  "PT", "A", "PTH",               # pytest-style, builtins-shadowing, pathlib
+  "S", "N", "ANN", "RET", "ISC",  # security, naming, annotations, returns, str-concat
+]
+ignore = [
+  "N803", "N806",  # capital-X feature matrices are a data-science idiom
+]
+
+[lint.per-file-ignores]
+"*_test.py" = ["S101"]  # asserts ARE pytest; annotations still required

@@ -1,0 +1,40 @@
+# Run `uv run pre-commit autoupdate` after copying to pin revs to current.
+
+# The .sandcastle/ subtree's formatting belongs to the template
+# (.sandcastle/CODING_STANDARDS.md rule 6), so no hook here may rewrite it. Inert
+# until a repo adopts sandcastle — the pattern matches nothing when there is no
+# such dir.
+exclude: ^\.sandcastle/
+
+repos:
+  # Upstream, isolated: ruff runs in its own env (doesn't need your deps).
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  # Upstream hygiene. check-added-large-files matters for data repos (stops a
+  # stray CSV/checkpoint landing in git).
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+
+  # Local + system: ty must run in YOUR venv to resolve project imports —
+  # an isolated env wouldn't have your dependencies.
+  - repo: local
+    hooks:
+      - id: ty
+        name: ty check
+        entry: uv run ty check
+        language: system
+        types: [python]
+        pass_filenames: false
+
+# pytest is deliberately absent — too slow for every commit, and blocking
+# commits trains --no-verify. It runs in the merge gate (`just check`) instead.
