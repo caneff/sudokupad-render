@@ -100,11 +100,12 @@ def _sha256(path: Path) -> str:
 
 
 def _cache_key(
-    source: Path, actions: list[str], *, local: bool, grid: bool, viewbox: bool
+    source: Path, actions: list[str], *, local: bool, grid: bool
 ) -> str | None:
     """What names a state render in the cache: the puzzle source's text, the actions, the flags that choose its
     settings, and the HAR and renderer it is drawn with (the renderer's code decides the settings each flag
-    adds). None when there is no HAR: the render fails, naming it, and there is nothing to key."""
+    adds). `--viewbox` changes no pixel, so it is not in the key: an entry holds a viewBox once a render asked for
+    one, and a render that wants it misses until then. None when there is no HAR: the render fails, naming it, and there is nothing to key."""
     har = default_har()
     if not har.is_file():
         return None
@@ -113,7 +114,6 @@ def _cache_key(
         "actions": list(actions),
         "local": local,
         "grid": grid and local,
-        "viewbox": viewbox,
         "har": _sha256(har),
         "renderer": [_sha256(SCRIPT), _sha256(HAR_STORE)],
     }
@@ -157,7 +157,7 @@ def screenshot(shots, *, grid=False, viewbox=False):
         key = None
         if actions is not None:
             local = not src.name.endswith(".url.txt")
-            key = _cache_key(source, actions, local=local, grid=grid, viewbox=viewbox)
+            key = _cache_key(source, actions, local=local, grid=grid)
         if key:
             entry = _cached(key, png, viewbox=viewbox)
             if all(cached.is_file() for cached, _ in entry):

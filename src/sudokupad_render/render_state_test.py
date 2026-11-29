@@ -118,6 +118,15 @@ def test_a_solver_colour_draws_under_the_white_dot_whose_centre_stays_white(
 
 @needs_app
 @needs_playwright
+def test_a_digit_over_a_solver_colour_is_outlined_in_white(tmp_path: Path) -> None:
+    (shot,) = state(tmp_path, ["sl:r4c1", "co:q", "vl:2"])
+    assert shot.count(lambda rgb: rgb == SOLVER_Q, 4, 1) > 1000
+    # The outline is a translucent white, so it reads as lighter than the colour.
+    assert shot.count(lambda rgb: rgb[0] > 225 and rgb[1] > 235, 4, 1) > 500
+
+
+@needs_app
+@needs_playwright
 def test_a_conflicting_digit_draws_no_red(tmp_path: Path) -> None:
     (shot,) = state(tmp_path, ["sl:r1c4", "vl:1"])  # r1c1's given is a 1
     assert shot.count(blue, 1, 4) > 50
