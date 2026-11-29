@@ -4,7 +4,7 @@
 #   bash tests/all.sh [--list] [--changed <base>]
 #
 # `--list` prints the suites and runs none. `--changed <base>` is accepted and
-# runs the whole seam: the full run takes seconds, so nothing is narrowed yet.
+# runs the whole seam: nothing is narrowed yet.
 set -uf
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
     --list) list_only=1; shift ;;
     --changed)
       case ${2:-} in '' | -*) usage "$1 needs a base ref" ;; esac
-      note=" (widened: the whole suite runs in seconds)"; shift 2 ;;
+      note=" (widened: nothing is narrowed yet)"; shift 2 ;;
     *) usage "no flag named $1" ;;
   esac
 done

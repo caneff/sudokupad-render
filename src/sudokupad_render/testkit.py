@@ -1,0 +1,191 @@
+"""Helpers more than one test file uses: the node/Playwright and HAR helpers and the codec fixtures.
+`conftest.py` keeps only the fixtures pytest must find there."""
+
+import contextlib
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import lzstring
+import pytest
+
+from sudokupad_render import render_real
+
+ROOT = os.path.dirname(
+    os.path.abspath(__file__)
+)  # the package dir: the scripts and fixtures sit here
+SCRIPT = str(render_real.SCRIPT)
+HAR_STORE = os.path.join(ROOT, "har_store.js")
+CODEC_FIXTURES = Path(ROOT) / "fixtures" / "codec"
+
+
+def _node_env():
+    if not shutil.which("node") or not shutil.which("npm"):
+        return None
+    try:
+        env = render_real.node_env()
+    except (
+        subprocess.CalledProcessError
+    ):  # npm is on PATH but cannot say where global modules live
+        return None
+    probe = subprocess.run(
+        ["node", "-e", "require('playwright')"], env=env, capture_output=True
+    )
+    return env if probe.returncode == 0 else None
+
+
+ENV = _node_env()
+_skip_without_playwright = pytest.mark.skipif(
+    ENV is None, reason="node + playwright not installed"
+)
+
+
+def needs_playwright(test):
+    """Skips `test` where Chromium is missing, and marks it `browser`: `pytest --changed` drops the `browser` tests
+    when no renderer file changed (`narrow.py`)."""
+    return pytest.mark.browser(_skip_without_playwright(test))
+
+
+def _default_har():
+    """The recording of SudokuPad's app that `sudokupad_loader.js` reads: `$SUDOKUPAD_HAR`, else its default path."""
+    probe = subprocess.run(
+        ["node", "-p", f"require({HAR_STORE!r}).defaultHar()"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return probe.stdout.strip()
+
+
+needs_app = pytest.mark.skipif(
+    not shutil.which("node") or not Path(_default_har()).exists(),
+    reason="node, or the recording of SudokuPad's app (render_real.js --record), is missing",
+)
+
+
+needs_node = pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+
+
+def parse_args(argv):
+    """What `render_real.js`'s own `parseArgs` makes of `argv`, in node. An argv it refuses fails the call."""
+    script = f"console.log(JSON.stringify(require({SCRIPT!r}).parseArgs(process.argv.slice(1))));"
+    return json.loads(
+        subprocess.run(
+            ["node", "-e", script, "--", *argv],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        ).stdout
+    )
+
+
+@contextlib.contextmanager
+def no_renderer(exit_code=0, stderr=""):
+    """Every launch of `render_real.js` in the block is recorded instead of run: it exits `exit_code` having
+    written `stderr` and no file. Yields the list of each launch's arguments."""
+    launched, run = [], subprocess.run
+
+    def record(argv, **kw):
+        if list(argv[:2]) != ["node", SCRIPT]:
+            return run(argv, **kw)
+        launched.append(argv[2:])
+        return subprocess.CompletedProcess(argv, exit_code, "", stderr)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(render_real, "node_env", lambda: None)
+        patch.setattr(subprocess, "run", record)
+        yield launched
+
+
+def renderer_launches(call):
+    """What `render_real.js`'s real `parseArgs` makes of the arguments of each launch `call` made (none is run)."""
+    with no_renderer() as launched:
+        call()
+    return [parse_args(argv) for argv in launched]
+
+
+def fpuzzle(**extra):
+    return {"size": 4, "grid": [[{} for _ in range(4)] for _ in range(4)], **extra}
+
+
+def fpuzzles_link(puzzle, prefix="fpuzzles"):
+    return prefix + lzstring.LZString().compressToBase64(json.dumps(puzzle))
+
+
+def har_entry(url, body, mime="text/html", status=200):
+    """One HAR entry: the recorded answer to a GET of `url`."""
+    return {
+        "startedDateTime": "2026-10-04T00:00:00.000Z",
+        "time": 0,
+        "cache": {},
+        "timings": {"send": -1, "wait": -1, "receive": -1},
+        "request": {
+            "method": "GET",
+            "url": url,
+            "httpVersion": "HTTP/1.1",
+            "headers": [],
+            "queryString": [],
+            "cookies": [],
+            "headersSize": -1,
+            "bodySize": 0,
+        },
+        "response": {
+            "status": status,
+            "statusText": "",
+            "httpVersion": "HTTP/1.1",
+            "cookies": [],
+            "redirectURL": "",
+            "headers": [{"name": "content-type", "value": mime}],
+            "headersSize": -1,
+            "bodySize": -1,
+            "content": {"size": len(body), "mimeType": mime, "text": body},
+        },
+    }
+
+
+def write_har(path, *entries):
+    path.write_text(
+        json.dumps(
+            {
+                "log": {
+                    "version": "1.2",
+                    "creator": {"name": "test", "version": "1"},
+                    "entries": list(entries),
+                }
+            }
+        )
+    )
+    return str(path)
+
+
+def in_browser(body):
+    """Run `body` (async JS, with `pg` a 2x page and `R` the render_real module) in node."""
+    script = f"""
+      const {{ chromium }} = require('playwright'), fs = require('fs'), R = require({SCRIPT!r});
+      (async () => {{
+        const b = await chromium.launch();
+        const pg = await R.newPage(b);
+        try {{ {body} }} finally {{ await b.close(); }}
+      }})();
+    """
+    return subprocess.run(
+        ["node", "-e", script], env=ENV, capture_output=True, text=True, timeout=120
+    )
+
+
+def count_pixels(png, rgb):
+    """How many pixels of `png` are exactly `rgb`, decoded by Chromium."""
+    result = in_browser(f"""
+      const b64 = fs.readFileSync({str(png)!r}).toString('base64');
+      console.log(await pg.evaluate(async ([b64, r, g, b]) => {{
+        const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], {{ type: 'image/png' }}));
+        const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+        const x = c.getContext('2d'); x.drawImage(bmp, 0, 0);
+        const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] == r && d[i+1] == g && d[i+2] == b) n++;
+        return n;
+      }}, [b64, {rgb[0]}, {rgb[1]}, {rgb[2]}]));""")
+    return int(result.stdout)

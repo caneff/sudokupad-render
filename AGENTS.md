@@ -56,10 +56,12 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 `bash tests/all.sh` is the seam: one suite per command, stopping at the first
 failure; `--list` prints the suites. `just check` calls it. `--changed <base>`
-is accepted and runs the whole seam, since the full run takes seconds. CI is
-local: there are no GitHub workflow files, and the seam is the merge gate.
+is accepted and runs the whole seam; nothing is narrowed yet. CI is local:
+there are no GitHub workflow files, and the seam is the merge gate.
 
 - **Seam**: `just check`: ruff check, ruff format, ty, shellcheck on the seam
-  script, the uv lock check and pytest over `src/`
+  script, the uv lock check and pytest over `src/` (about 100 s, most of it the
+  Chromium tests, which run `render_real.js` with the global `playwright` and
+  the HAR on this machine and skip where either is missing)
 - **Blind to**: how a render looks to a person: colour, legibility and layout
   are judged by eye from the PNG, not by a test

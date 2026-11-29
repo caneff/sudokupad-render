@@ -16,3 +16,7 @@ ignore = [
 
 [lint.per-file-ignores]
 "*_test.py" = ["S101"]  # asserts ARE pytest; annotations still required
+
+# Moved as-is from sudokupad-art (caneff/sudokupad-art#476, the expand step): these files keep
+# its looser style until a follow-up brings them up to this repo's rules. New files get no exemption.
+"src/sudokupad_render/{codec,render_real,testkit,codec_test,render_real_test,render_har_test,sudokupad_loader_test}.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "B905", "E501", "E731", "E741", "PIE810", "PT006", "PT018", "PTH100", "PTH103", "PTH110", "PTH118", "PTH120", "PTH123", "PTH208", "RUF005", "RUF012", "RUF043", "RUF059", "S310", "S324", "S603", "S607", "SIM115", "SIM117"]

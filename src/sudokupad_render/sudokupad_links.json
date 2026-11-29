@@ -1,0 +1,4 @@
+{
+  "hosts": ["sudokupad.app", "www.sudokupad.app"],
+  "prefixes": ["scl", "fpuzzles", "fpuz", "ctc"]
+}
