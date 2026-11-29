@@ -1,0 +1,8 @@
+{
+  "id": "state-fixture",
+  "cellSize": 50,
+  "cells": [[{"value": 1}, {}, {}, {}], [{}, {}, {"value": 3}, {}], [{}, {}, {}, {}], [{}, {}, {}, {}]],
+  "regions": [[[0, 0], [0, 1], [1, 0], [1, 1]], [[0, 2], [0, 3], [1, 2], [1, 3]], [[2, 0], [2, 1], [3, 0], [3, 1]], [[2, 2], [2, 3], [3, 2], [3, 3]]],
+  "overlays": [{"center": [0.5, 2], "width": 0.3, "height": 0.3, "rounded": true, "backgroundColor": "#FFFFFF", "borderColor": "#000000", "thickness": 2}],
+  "metadata": {"title": "State fixture", "author": "nobody", "rules": "A made-up 4x4 with a white dot between r1c2 and r1c3, for state renders."}
+}

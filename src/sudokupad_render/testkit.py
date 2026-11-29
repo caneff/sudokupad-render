@@ -1,6 +1,7 @@
 """Helpers more than one test file uses: the node/Playwright and HAR helpers and the codec fixtures.
 `conftest.py` keeps only the fixtures pytest must find there."""
 
+import base64
 import contextlib
 import json
 import os
@@ -19,6 +20,7 @@ ROOT = os.path.dirname(
 SCRIPT = str(render_real.SCRIPT)
 HAR_STORE = os.path.join(ROOT, "har_store.js")
 CODEC_FIXTURES = Path(ROOT) / "fixtures" / "codec"
+STATE_FIXTURE = Path(ROOT) / "fixtures" / "state" / "white-dot.json"
 
 
 def _node_env():
@@ -48,7 +50,7 @@ def needs_playwright(test):
     return pytest.mark.browser(_skip_without_playwright(test))
 
 
-def _default_har():
+def renderer_default_har():
     """The recording of SudokuPad's app that `sudokupad_loader.js` reads: `$SUDOKUPAD_HAR`, else its default path."""
     probe = subprocess.run(
         ["node", "-p", f"require({HAR_STORE!r}).defaultHar()"],
@@ -60,7 +62,7 @@ def _default_har():
 
 
 needs_app = pytest.mark.skipif(
-    not shutil.which("node") or not Path(_default_har()).exists(),
+    not shutil.which("node") or not Path(renderer_default_har()).exists(),
     reason="node, or the recording of SudokuPad's app (render_real.js --record), is missing",
 )
 
@@ -83,15 +85,23 @@ def parse_args(argv):
 
 
 @contextlib.contextmanager
-def no_renderer(exit_code=0, stderr=""):
+def no_renderer(exit_code=0, stderr="", draw=False):
     """Every launch of `render_real.js` in the block is recorded instead of run: it exits `exit_code` having
-    written `stderr` and no file. Yields the list of each launch's arguments."""
+    written `stderr`. Yields the list of launches, each `{"argv": <its arguments>, "requests": <its batch>}`.
+    It writes no file, unless `draw`: then the k-th launch (from 1) writes `<src text>|<actions>|launch <k>` at
+    each request's out, and `0 0 1 1` at its viewbox file under `--viewbox`."""
     launched, run = [], subprocess.run
 
     def record(argv, **kw):
         if list(argv[:2]) != ["node", SCRIPT]:
             return run(argv, **kw)
-        launched.append(argv[2:])
+        requests = json.loads(kw["input"]) if kw.get("input") else None
+        launched.append({"argv": argv[2:], "requests": requests})
+        for r in (requests or []) if draw else []:
+            body = f"{Path(r['src']).read_text()}|{r.get('actions')}|launch {len(launched)}"
+            Path(r["out"]).write_text(body)
+            if "--viewbox" in argv:
+                render_real.viewbox_file(r["out"]).write_text("0 0 1 1")
         return subprocess.CompletedProcess(argv, exit_code, "", stderr)
 
     with pytest.MonkeyPatch.context() as patch:
@@ -101,10 +111,11 @@ def no_renderer(exit_code=0, stderr=""):
 
 
 def renderer_launches(call):
-    """What `render_real.js`'s real `parseArgs` makes of the arguments of each launch `call` made (none is run)."""
+    """What `render_real.js`'s real `parseArgs` makes of the arguments of each launch `call` made (none is run),
+    with the batch it was handed on stdin as `requests`."""
     with no_renderer() as launched:
         call()
-    return [parse_args(argv) for argv in launched]
+    return [{**parse_args(l["argv"]), "requests": l["requests"]} for l in launched]
 
 
 def fpuzzle(**extra):
@@ -178,14 +189,23 @@ def in_browser(body):
 
 def count_pixels(png, rgb):
     """How many pixels of `png` are exactly `rgb`, decoded by Chromium."""
+    _, _, data = rgba(png)
+    return sum(tuple(data[i : i + 3]) == tuple(rgb) for i in range(0, len(data), 4))
+
+
+def rgba(png: Path) -> tuple[int, int, bytes]:
+    """The width, height and RGBA bytes of `png`, decoded by Chromium."""
     result = in_browser(f"""
       const b64 = fs.readFileSync({str(png)!r}).toString('base64');
-      console.log(await pg.evaluate(async ([b64, r, g, b]) => {{
+      console.log(JSON.stringify(await pg.evaluate(async b64 => {{
         const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], {{ type: 'image/png' }}));
         const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
         const x = c.getContext('2d'); x.drawImage(bmp, 0, 0);
-        const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0;
-        for (let i = 0; i < d.length; i += 4) if (d[i] == r && d[i+1] == g && d[i+2] == b) n++;
-        return n;
-      }}, [b64, {rgb[0]}, {rgb[1]}, {rgb[2]}]));""")
-    return int(result.stdout)
+        const d = x.getImageData(0, 0, c.width, c.height).data; let s = '';
+        for (let i = 0; i < d.length; i += 8192) s += String.fromCharCode(...d.subarray(i, i + 8192));
+        return [bmp.width, bmp.height, btoa(s)];
+      }}, b64)));""")
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    width, height, data = json.loads(result.stdout)
+    return width, height, base64.b64decode(data)

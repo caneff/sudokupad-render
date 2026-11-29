@@ -2,6 +2,7 @@
 //
 // Setup (once):  npm i -g playwright && npx playwright install chromium
 // Run:           NODE_PATH="$(npm root -g)" node render_real.js [--record] [--har <file>] [--local [--grid]] [--viewbox] <src> <out.png> [<src> <out.png> ...]
+//            or  NODE_PATH="$(npm root -g)" node render_real.js [same flags] --requests <file.json | ->
 //   <src>  a sudokupad.app link carrying a full scl… puzzle, or a path to a .url.txt written by codec.save
 //   --local  <src> is a .scl.txt file instead, rendered with no link published: the browser's request
 //            for api/puzzle/local-<n> is answered with the file's scl, so any size loads (the long-URL
@@ -9,6 +10,9 @@
 //   --grid   ... unless --grid keeps it (the art builds draw their own grid; the LMD archive wants SudokuPad's)
 //   --har    the recording of SudokuPad's app to replay (default: $SUDOKUPAD_HAR, else ~/.cache/sudokupad-art/sudokupad.har)
 //   --record renders online instead and adds what the app loaded to that HAR (README, "Offline renders")
+//   --requests  the batch as JSON (`-` reads stdin): a list of {"src", "out", "actions"?}. `actions` makes it a
+//            state render: SudokuPad action strings (`sl:r5c1`, `vl:5`, `cd:3`, `pm:2`, `co:q`, `ds`) applied
+//            through the app's own `act` after the puzzle loads and its dialogs close, then a deselect.
 //
 // A render makes no network request: SudokuPad's own app is replayed from the HAR, so a request the HAR
 // does not hold fails the render naming its URL. Third-party hosts (cookiebot, analytics, GTM) are aborted.
@@ -19,7 +23,8 @@
 // leaves no partial file at out (a kill can leave out.<pid>.tmp beside it).
 //
 // Pass more src/out pairs to shoot a batch in one warm browser — the color
-// iteration loop stays quick (browser launch amortizes over the batch).
+// iteration loop stays quick (browser launch amortizes over the batch). Each pair gets a fresh page in its own
+// context, so nothing one puzzle saved (SudokuPad keeps progress in localStorage by puzzle id) reaches the next.
 const fs = require('fs');
 const util = require('util');
 const { LINKS, APP_HOSTS, defaultHar, writeAtomic, requireHar, recordedPage, mergeHar } = require('./har_store.js');
@@ -88,7 +93,45 @@ function withSettings(url, settings) {
 // Every load hides SudokuPad's peeking-Sven image (`hidesvenpeek`, declared in app-settings.js v0.611.0).
 // A `--local` load also hides the cell grid unless `--grid`: the art builds draw their own, an archive
 // render wants SudokuPad's. A link keeps whatever grid setting its own URL carries.
-const settingsFor = ({ local, grid }) => ['hidesvenpeek', ...(local && !grid ? ['nogrid'] : [])].map(s => `setting-${s}=1`);
+// A state render (one with actions) also draws digit outlines, so digits stay legible over solver colours, and
+// turns the conflict checker off, so a candidate a later step removes never shows red.
+const settingsFor = ({ local, grid, actions }) => [
+  'setting-hidesvenpeek=1',
+  ...(local && !grid ? ['setting-nogrid=1'] : []),
+  ...(actions ? ['setting-outlinesondigits=1', 'setting-conflictchecker=0'] : []),
+];
+
+// Apply `actions` through SudokuPad's `Puzzle.act`, the path typing takes, then deselect. `act` accepts an
+// unknown action, a cell off the board, a colour outside the palette or a mark with nothing selected without a
+// word (it logs, draws nothing or draws grey), so each action is checked first and the first bad one fails the
+// render naming it. An action the app takes that changes nothing (a digit over a given) is not caught.
+const PALETTE = /^[0-9a-t]$/;   // the solver colours, `co:0`-`co:9` and `co:a`-`co:t`
+async function applyActions(pg, actions) {
+  const bad = await pg.evaluate(([actions, palette]) => {
+    const P = Framework.app.puzzle;
+    palette = new RegExp(palette);
+    const why = a => {
+      const [type, arg] = Replay.parseActA(a), kind = Puzzle.ActionShortToLong[type];
+      if (!kind) return 'is not a SudokuPad action';
+      if (['select', 'highlight', 'deselect'].includes(kind) && arg !== undefined) {
+        const named = Puzzle.resolveRC(arg).length;
+        if (!named || P.parseCells(arg).length < named) return 'selects a cell off the board';
+      }
+      if (['value', 'candidates', 'pencilmarks', 'colour', 'clear'].includes(kind) && !P.selectedCells.length) return 'has no cell selected';
+      if (kind === 'colour' && !palette.test(arg)) return 'is not a solver colour (0-9, a-t)';
+      return null;
+    };
+    for (const [i, a] of actions.entries()) {
+      let reason;
+      try { reason = why(a); } catch (e) { reason = `cannot be read: ${e.message}`; }
+      if (reason) return { i, a, reason };
+      P.act(a);
+    }
+    P.act('ds');
+    return null;
+  }, [actions, PALETTE.source]);
+  if (bad) throw new Error(`action ${bad.i + 1}, ${JSON.stringify(bad.a)}, ${bad.reason}`);
+}
 
 // ---- The network: replay SudokuPad's app from a HAR, or record one -------------------------------------------
 //
@@ -151,9 +194,9 @@ function shortLinkId(url) {
 // The viewBox is how a caller maps cells (64 units each, the grid's corner at 0,0) to pixels of the capture.
 const viewboxFile = out => out.replace(/\.png$/, '') + '.viewbox';
 
-async function capture(pg, src, out, { local, grid, viewbox, net }) {
+async function capture(pg, src, out, { local, grid, viewbox, net, actions }) {
   let url;
-  const settings = settingsFor({ local, grid });
+  const settings = settingsFor({ local, grid, actions });
   if (local) {
     const scl = fs.readFileSync(src, 'utf8').trim(), id = `local-${Date.now()}`;
     await pg.route(`**/api/puzzle/${id}*`, r => r.fulfill({ status: 200, contentType: 'text/plain', body: scl }));
@@ -179,6 +222,7 @@ async function capture(pg, src, out, { local, grid, viewbox, net }) {
   try { await start.waitFor({ state: 'visible', timeout: 4000 }); await start.click(); } catch {}
   await waitForRender(pg);
   await closeSolvedDialog(pg);
+  if (actions) { await applyActions(pg, actions); await waitForRender(pg); }
   const board = pg.locator('svg#svgrenderer');
   const box = await board.boundingBox();
   if (!box) throw new Error(`${out}: svg#svgrenderer has no bounding box`);
@@ -210,14 +254,31 @@ async function shoot(pg, src, out, opts) {
 
 const newPage = b => b.newPage({ viewport: { width: 1000, height: 1000 }, deviceScaleFactor: 2 });
 
-const USAGE = 'usage: render_real.js [--record] [--har <file>] [--local [--grid]] [--viewbox] <src> <out.png> [<src> <out.png> ...]';
+const USAGE = 'usage: render_real.js [--record] [--har <file>] [--local [--grid]] [--viewbox] (<src> <out.png> [<src> <out.png> ...] | --requests <file.json | ->)';
 const FLAGS = ['local', 'grid', 'record', 'viewbox'];
 
 // Strict: a flag this does not know throws, so a mistyped one is never read as a source path.
 function parseArgs(argv) {
   const { values, positionals } = util.parseArgs({ args: argv, allowPositionals: true, options: {
-    ...Object.fromEntries(FLAGS.map(f => [f, { type: 'boolean', default: false }])), har: { type: 'string' } } });
+    ...Object.fromEntries(FLAGS.map(f => [f, { type: 'boolean', default: false }])), har: { type: 'string' }, requests: { type: 'string' } } });
   return { opts: { ...values }, args: positionals };
+}
+
+// The batch: `--requests`' JSON list, else the src/out pairs. Throws naming what is wrong with it.
+function readRequests(opts, args) {
+  if (opts.requests === undefined) {
+    if (args.length < 2 || args.length % 2) throw new Error('give src/out pairs, or the batch with --requests');
+    return Array.from({ length: args.length / 2 }, (_, i) => ({ src: args[2 * i], out: args[2 * i + 1] }));
+  }
+  if (args.length) throw new Error(`--requests takes the whole batch, so no src/out pair goes beside it: ${args.join(' ')}`);
+  const text = fs.readFileSync(opts.requests === '-' ? 0 : opts.requests, 'utf8');
+  const requests = JSON.parse(text);
+  const isString = x => typeof x === 'string' && x !== '';
+  if (!Array.isArray(requests) || !requests.length) throw new Error('--requests needs a non-empty JSON list');
+  for (const [i, r] of requests.entries())
+    if (!r || !isString(r.src) || !isString(r.out) || (r.actions !== undefined && !(Array.isArray(r.actions) && r.actions.every(a => typeof a === 'string'))))
+      throw new Error(`--requests entry ${i + 1} is not {"src": <string>, "out": <string>, "actions"?: [<string>, ...]}: ${JSON.stringify(r)}`);
+  return requests;
 }
 
 function usage(why) {
@@ -229,17 +290,23 @@ async function main() {
   let parsed;
   try { parsed = parseArgs(process.argv.slice(2)); } catch (e) { usage(e.message); }
   const { opts, args } = parsed;
-  if (args.length < 2 || args.length % 2 || opts.har === '') usage();
+  if (opts.har === '') usage();
+  let requests;
+  try { requests = readRequests(opts, args); } catch (e) { usage(e.message); }
   const { chromium } = require('playwright');
   const har = opts.har || defaultHar();
   const b = await chromium.launch();
-  let net, ok = false;
   try {
-    const pg = await newPage(b);
-    net = await attachNetwork(pg, { har, record: opts.record });
-    for (let i = 0; i < args.length; i += 2) await shoot(pg, args[i], args[i + 1], { ...opts, net });
-    ok = true;
-  } finally { if (net) await net.finish(ok); await b.close(); }
+    for (const { src, out, actions } of requests) {
+      const pg = await newPage(b);
+      let net, ok = false;
+      try {
+        net = await attachNetwork(pg, { har, record: opts.record });
+        await shoot(pg, src, out, { ...opts, actions, net });
+        ok = true;
+      } finally { if (net) await net.finish(ok); }
+    }
+  } finally { await b.close(); }
 }
 
 module.exports = { parseArgs, checkCapture, shoot, newPage, attachNetwork, shortLinkId };

@@ -501,26 +501,34 @@ def test_screenshot_launches_the_renderer_once_per_kind_with_the_options_it_unde
     scl = render_real.scl_file(
         shots[2][1]
     )  # the .json variant, converted beside its png
-    local = [str(x) for x in (shots[0][0], shots[0][1], scl, shots[2][1])]
-    link = [str(x) for x in shots[1]]
+    local = [
+        {"src": str(shots[0][0]), "out": str(shots[0][1])},
+        {"src": str(scl), "out": str(shots[2][1])},
+    ]
+    link = [{"src": str(shots[1][0]), "out": str(shots[1][1])}]
+    flags = {"record": False, "requests": "-"}
     assert plain == [
         {
-            "opts": {"local": True, "grid": False, "record": False, "viewbox": False},
-            "args": local,
+            "opts": {"local": True, "grid": False, "viewbox": False, **flags},
+            "args": [],
+            "requests": local,
         },
         {
-            "opts": {"local": False, "grid": False, "record": False, "viewbox": False},
-            "args": link,
+            "opts": {"local": False, "grid": False, "viewbox": False, **flags},
+            "args": [],
+            "requests": link,
         },
     ]
     assert asked == [
         {
-            "opts": {"local": True, "grid": True, "record": False, "viewbox": True},
-            "args": local,
+            "opts": {"local": True, "grid": True, "viewbox": True, **flags},
+            "args": [],
+            "requests": local,
         },
         {
-            "opts": {"local": False, "grid": False, "record": False, "viewbox": True},
-            "args": link,
+            "opts": {"local": False, "grid": False, "viewbox": True, **flags},
+            "args": [],
+            "requests": link,
         },
     ]
     assert scl.read_text() == codec.dump_scl({"id": "x", "cells": []})
