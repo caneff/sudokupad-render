@@ -99,9 +99,9 @@ DOT = (2 * CELL, CELL / 2)  # the white dot's centre: on the r1c2/r1c3 edge
 
 
 def red(rgb: tuple[int, int, int]) -> bool:
-    """A conflict-checker red, loosely."""
+    """A conflict-checker red, loosely: a conflicting cell fills (217, 156, 156)."""
     r, g, b = rgb
-    return r > 180 and g < 120 and b < 120
+    return r - g > 40 and r - b > 40
 
 
 @needs_app
