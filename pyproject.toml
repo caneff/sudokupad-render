@@ -7,7 +7,9 @@ authors = [
     { name = "Chris Neffshade", email = "5097759+caneff@users.noreply.github.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "lzstring>=1.0.4",
+]
 
 [build-system]
 requires = ["uv_build>=0.11.14,<0.12.0"]
@@ -43,10 +45,11 @@ addopts = "-ra --strict-markers --strict-config"
 xfail_strict = true
 testpaths = ["src"]
 python_files = ["*_test.py"]
+markers = ["browser: drives Chromium through render_real.js"]
 
 [tool.coverage.run]
 branch = true
 
 # Keep the interleaved *_test.py files out of the built wheel.
 [tool.uv.build-backend]
-source-exclude = ["**/*_test.py"]
+source-exclude = ["**/*_test.py", "**/conftest.py", "**/testkit.py", "**/fixtures/**"]

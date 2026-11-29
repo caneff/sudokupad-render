@@ -1,0 +1,518 @@
+"""Tests for codec — the puzzle file in and out."""
+
+import contextlib
+import copy
+import io
+import json
+
+import lzstring
+import pytest
+
+from sudokupad_render import codec
+from sudokupad_render.testkit import CODEC_FIXTURES, fpuzzle, fpuzzles_link, needs_app
+
+PUZZLE = {"lines": [{"color": "#000f", "thickness": 1, "d": "M0 0 L1 1"}]}
+
+
+def test_codec_holds_only_the_file_names():
+    """The module's whole point: puzzle file in and out. Build tooling stays in sudokupad-art."""
+    public = {
+        name
+        for name in vars(codec)
+        if not name.startswith("_") and callable(getattr(codec, name))
+    }
+    assert public == {
+        "load",
+        "decode",
+        "Decoded",
+        "link_token",
+        "encoded_string",
+        "dump_scl",
+        "save",
+        "shorten",
+        "save_report",
+        "json_text",
+    }
+
+
+def test_load_reads_the_fixture_instead_of_fetching(tmp_path):
+    fixture = tmp_path / "source.json"
+    fixture.write_text(json.dumps(PUZZLE))
+
+    assert codec.load("og8j5c3tiw", str(fixture)) == PUZZLE
+
+
+def test_load_names_refresh_when_the_fixture_is_missing(tmp_path):
+    missing = tmp_path / "source.json"
+
+    with pytest.raises(FileNotFoundError, match="--refresh"):
+        codec.load("og8j5c3tiw", str(missing))
+
+
+def test_load_with_refresh_fetches_and_rewrites_the_fixture(tmp_path, monkeypatch):
+    fixture = tmp_path / "source.json"
+    fixture.write_text(json.dumps({"lines": ["stale"]}))
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda url: contextlib.closing(io.BytesIO(codec.dump_scl(PUZZLE).encode())),
+    )
+
+    assert codec.load("og8j5c3tiw", str(fixture), refresh=True) == PUZZLE
+    assert fixture.read_text(encoding="utf-8") == codec.json_text(PUZZLE)
+
+
+def test_load_fetches_when_the_module_refresh_gate_is_on_and_refresh_is_unset(
+    tmp_path, monkeypatch
+):
+    """`run_build --refresh` sets `codec.REFRESH`; the `load` inside the build passes no `refresh`."""
+    fixture = tmp_path / "source.json"
+    fixture.write_text(json.dumps({"lines": ["stale"]}))
+    seen = []
+    _serve(monkeypatch, codec.dump_scl(PUZZLE), seen)
+    monkeypatch.setattr(codec, "REFRESH", True)
+
+    assert codec.load("og8j5c3tiw", str(fixture)) == PUZZLE
+    assert seen == ["https://sudokupad.app/api/puzzle/og8j5c3tiw"]
+    assert json.loads(fixture.read_text()) == PUZZLE
+
+
+def test_load_reads_the_stale_fixture_when_the_gate_is_off_and_refresh_is_unset(
+    tmp_path, monkeypatch
+):
+    fixture = tmp_path / "source.json"
+    fixture.write_text(json.dumps({"lines": ["stale"]}))
+    monkeypatch.setattr(codec, "REFRESH", False)
+
+    assert codec.load("og8j5c3tiw", str(fixture)) == {"lines": ["stale"]}
+
+
+def test_load_refresh_false_overrides_the_module_gate(tmp_path, monkeypatch):
+    fixture = tmp_path / "source.json"
+    fixture.write_text(json.dumps({"lines": ["stale"]}))
+    monkeypatch.setattr(codec, "REFRESH", True)
+
+    assert codec.load("og8j5c3tiw", str(fixture), refresh=False) == {"lines": ["stale"]}
+
+
+def test_shorten_posts_the_scl_to_createlink_and_returns_the_short_id(monkeypatch):
+    """`shorten` makes a public short link in a real run; here `urlopen` is stubbed, so nothing is sent."""
+    sent = []
+
+    def fake_urlopen(req):
+        sent.append(req)
+        return contextlib.closing(io.BytesIO(b'{"shortid": "abc123xyz0"}'))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    assert codec.shorten("sclDEADBEEF") == "abc123xyz0"
+    [req] = sent
+    assert (req.full_url, req.get_method()) == (
+        "https://sudokupad.app/admin/createlink",
+        "POST",
+    )
+    assert json.loads(req.data) == {"puzzle": "sclDEADBEEF"}
+    assert req.get_header("Content-type") == "application/json"
+    assert req.get_header("User-agent") == "Mozilla/5.0"
+
+
+def test_load_joins_an_emoji_that_sudokupad_stored_as_two_utf16_units(
+    tmp_path, monkeypatch
+):
+    """SudokuPad compresses UTF-16 units, so an emoji outside the BMP arrives as a surrogate pair;
+    load returns the one character, and the fixture it writes is valid UTF-8."""
+    body = '{"metadata":{"title":"U\ud83e\udedb to N"}}'
+    blob = "scl" + lzstring.LZString().compressToBase64(body)
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda url: contextlib.closing(io.BytesIO(blob.encode())),
+    )
+    fixture = tmp_path / "source.json"
+
+    assert codec.load("jghn6t39xr", str(fixture), refresh=True) == {
+        "metadata": {"title": "U\U0001fadb to N"}
+    }
+    assert (
+        json.loads(fixture.read_text(encoding="utf-8"))["metadata"]["title"]
+        == "U\U0001fadb to N"
+    )
+
+
+def test_load_joins_an_emoji_title_on_the_plain_json_path_without_the_node_loader(
+    monkeypatch,
+):
+    """`needs_app` is not set: the surrogate join is the plain decode's own, and a fall-through to the node loader fails here."""
+
+    def no_loader(*args, **kwargs):
+        raise AssertionError("fell through to SudokuPad's loader")
+
+    monkeypatch.setattr("subprocess.run", no_loader)
+    blob = "scl" + lzstring.LZString().compressToBase64(
+        '{"metadata":{"title":"U\ud83e\udedb to N"}}'
+    )
+
+    assert codec.load(blob) == {"metadata": {"title": "U\U0001fadb to N"}}
+
+
+def _serve(monkeypatch, payload, seen):
+    def fake(url):
+        seen.append(url)
+        return contextlib.closing(io.BytesIO(payload.encode()))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+
+
+@pytest.mark.parametrize("name", ["puzzle.scl", "puzzle.scl.txt", "puzzle.txt"])
+def test_load_reads_a_local_scl_file(tmp_path, name):
+    path = tmp_path / name
+    path.write_text(codec.dump_scl(PUZZLE) + "\n")
+
+    assert codec.load(str(path)) == PUZZLE
+
+
+@pytest.mark.parametrize(
+    "src, token",
+    [
+        ("AbC123xyZ", "AbC123xyZ"),
+        ("og8j5c3tiw/", "og8j5c3tiw"),
+        ("Xog8j5c3tiw", "Xog8j5c3tiw"),
+        ("og8j5c3tiwX", "og8j5c3tiwX"),
+        ("XXog8j5c3tiwXX", "XXog8j5c3tiwXX"),
+        ("a_b-c9", "a_b-c9"),
+        ("https://sudokupad.app/AbC123xyZ", "AbC123xyZ"),
+        ("https://sudokupad.app/og8j5c3tiw/", "og8j5c3tiw"),
+        ("https://sudokupad.app/some/path/og8j5c3tiw", "og8j5c3tiw"),
+        ("https://sudokupad.app/og8j5c3tiw?setting-nogrid=true", "og8j5c3tiw"),
+    ],
+)
+def test_load_resolves_a_short_id_to_its_api_fetch(monkeypatch, src, token):
+    seen = []
+    _serve(monkeypatch, codec.dump_scl(PUZZLE), seen)
+
+    assert codec.load(src) == PUZZLE
+    assert seen == [f"https://sudokupad.app/api/puzzle/{token}"]
+
+
+def test_load_raises_naming_the_id_when_the_api_payload_is_not_scl(monkeypatch):
+    _serve(monkeypatch, "<html>not found</html>", [])
+
+    with pytest.raises(ValueError, match="og8j5c3tiw"):
+        codec.load("og8j5c3tiw")
+
+
+def test_load_reads_a_puzzle_query_url_without_a_fetch():
+    # scl base64 holds `+`, which a query parser would turn into a space
+    puzzle = next(
+        p
+        for p in ({"lines": [{"d": f"M0 0 L{i} 1"}]} for i in range(200))
+        if "+" in codec.dump_scl(p)
+    )
+    scl = codec.dump_scl(puzzle)
+
+    assert codec.load(f"https://sudokupad.app/?puzzle={scl}") == puzzle
+
+
+@needs_app
+def test_load_decodes_a_ctc_form_as_the_scl_puzzle_without_a_fetch():
+    """SudokuPad's loader aliases `ctc` to `scl`: a ctc body is the SCL puzzle itself."""
+    body = lzstring.LZString().compressToBase64(json.dumps(PUZZLE))
+
+    assert codec.load("ctc" + body) == PUZZLE
+    assert codec.load("https://sudokupad.app/ctc" + body) == PUZZLE
+    assert codec.load("https://sudokupad.app/?puzzle=ctc" + body) == PUZZLE
+
+
+@needs_app
+def test_load_decodes_a_real_ctc_link():
+    link = (CODEC_FIXTURES / "ctc-link.txt").read_text().strip()
+
+    puzzle = codec.load("https://sudokupad.app/" + link)
+
+    assert puzzle["metadata"]["title"] == "Yeeted Digits"
+    assert len(puzzle["cells"]) == 9 and all(len(row) == 9 for row in puzzle["cells"])
+    assert puzzle == codec.load("scl" + link.removeprefix("ctc"))
+
+
+@needs_app
+def test_load_converts_a_real_fpuz_link_to_the_scl_puzzle():
+    link = (CODEC_FIXTURES / "fpuz-link.txt").read_text().strip()
+
+    puzzle = codec.load("https://sudokupad.app/" + link)
+
+    assert puzzle["metadata"]["title"] == "Trifecta"
+    assert puzzle["metadata"]["author"] == "Jeet Sampat"
+    assert puzzle["metadata"]["rules"].startswith("Normal Sudoku rules apply.")
+    assert len(puzzle["cells"]) == 9 and all(len(row) == 9 for row in puzzle["cells"])
+    assert len(puzzle["regions"]) == 9 and all(
+        len(region) == 9 for region in puzzle["regions"]
+    )
+    assert len(puzzle["cages"]) == 8 and all(cage["unique"] for cage in puzzle["cages"])
+    assert puzzle["cages"][0]["cells"][:5] == [[0, 0], [0, 1], [0, 2], [0, 3], [1, 0]]
+    assert puzzle["global"] == ["nonconsecutive"]
+    assert "size" not in puzzle and "grid" not in puzzle
+
+
+@needs_app
+def test_load_loads_an_fpuzzles_link_of_our_own_through_the_loader():
+    link = fpuzzles_link(
+        fpuzzle(
+            title="Ours",
+            author="Me",
+            ruleset="Digits.",
+            thermometer=[{"lines": [["R1C1", "R1C2"]]}],
+        ),
+        "fpuzzles",
+    )
+
+    decoded = codec.decode(link, "src")
+
+    assert decoded.form == "fpuzzles"
+    assert decoded.puzzle["metadata"] == {
+        "title": "Ours",
+        "author": "Me",
+        "rules": "Digits.",
+    }
+    assert len(decoded.puzzle["cells"]) == 4
+    assert "thermometer" not in decoded.puzzle and "grid" not in decoded.puzzle
+
+
+def test_load_reads_a_bare_scl_string_whose_base64_holds_a_slash():
+    puzzle = _body_with_slash(codec.dump_scl)
+
+    assert codec.load(codec.dump_scl(puzzle)) == puzzle
+
+
+def _body_with_slash(
+    encode=lambda p: lzstring.LZString().compressToBase64(json.dumps(p)),
+):
+    """A small puzzle whose encoded body (by `encode`) holds a `/`, as nearly every real-sized one does."""
+    return next(
+        p
+        for p in (
+            {"lines": [{"d": f"M{i} 0 L1 {i * 7 % 13}", "c": f"#{i * 977:06x}"}]}
+            for i in range(3000)
+        )
+        if "/" in encode(p)
+    )
+
+
+@needs_app
+def test_load_keeps_a_slash_inside_a_path_form_scl_fpuzzles_or_ctc_url():
+    puzzle = _body_with_slash()
+    body = lzstring.LZString().compressToBase64(json.dumps(puzzle))
+
+    for prefix in ("scl", "ctc"):
+        assert codec.load(f"https://sudokupad.app/{prefix}{body}") == puzzle
+    slashed = next(
+        f
+        for f in (fpuzzle(title=f"slash hunt {i * 7919}") for i in range(3000))
+        if "/" in fpuzzles_link(f)
+    )
+    for prefix in ("fpuzzles", "fpuz"):
+        assert (
+            codec.load(f"https://sudokupad.app/{fpuzzles_link(slashed, prefix)}")[
+                "metadata"
+            ]["title"]
+            == slashed["title"]
+        )
+
+
+def test_load_refuses_a_foreign_host_without_fetching():
+    with pytest.raises(ValueError, match="example.org"):
+        codec.load("https://example.org/og8j5c3tiw")
+
+
+@needs_app
+def test_load_refuses_a_body_outside_base64():
+    with pytest.raises(ValueError, match="fpuzzles has a space"):
+        codec.load("fpuzzles has a space")
+
+
+COMPACT = (
+    "{id:'x',cs:64,ce:[[,,],[,,]],"
+    "l:[{target:'cell-grids',th:4.3,c:#0,wp:[[9,0],[0,0]]}],"
+    "u:[{c2:CFCFCF,ct:[-1.5,4.5],w:13,h:1},{borderSize:1.7,c1:#0,c2:#F,r:1,ct:[0.5,-0.5],w:0.886,h:0.886}],"
+    "o:[{'stroke-width':0,fs:40.8,te:'?',ct:[-1.24,1.5],h:0,w:0},{fs:40.8,te:3,ct:[1,1],h:0,w:0}],"
+    "ca:[{unique:f,hidden:t,ce:[[0,0],[8,8]]},{v:'title: Position Sums'},{v:'solution: 123'}]}"
+)
+
+
+def _compact_link(body=COMPACT):
+    return "scl" + lzstring.LZString().compressToBase64(body)
+
+
+@needs_app
+def test_load_expands_the_compact_keys_the_way_sudokupads_zipper_does():
+    """The syntax SudokuPad's PuzzleZipper writes: empty cell slots,
+    abbreviated keys, `#0`/`#F`/`CFCFCF` colours, `t`/`f` booleans, quoted keys, metadata cages."""
+
+    p = codec.decode(_compact_link(), "src").puzzle
+
+    assert p["cells"] == [[{}, {}, {}], [{}, {}, {}]]
+    assert p["lines"][0] == {
+        "target": "cell-grids",
+        "thickness": 4.3,
+        "color": "#000000",
+        "wayPoints": [[9, 0], [0, 0]],
+    }
+    assert p["underlays"][0]["backgroundColor"] == "#CFCFCF"
+    assert (p["underlays"][1]["borderColor"], p["underlays"][1]["backgroundColor"]) == (
+        "#000000",
+        "#FFFFFF",
+    )
+    assert p["underlays"][1]["center"] == [0.5, -0.5]
+    assert (
+        p["overlays"][0]["text"] == "?"
+        and p["overlays"][0]["stroke-width"] == 0
+        and p["overlays"][1]["text"] == 3
+    )
+    assert p["metadata"] == {"title": "Position Sums", "solution": "123"}
+    assert p["cages"] == [{"unique": False, "hidden": True, "cells": [[0, 0], [8, 8]]}]
+
+
+@needs_app
+def test_load_refuses_a_compact_body_with_trailing_junk_naming_the_input():
+    with pytest.raises(ValueError, match="the-link"):
+        codec.decode(_compact_link("{id:'x',ce:[[,]]}}}garbage"), "the-link")
+
+
+def test_decode_of_a_body_with_no_known_prefix_raises_a_value_error_naming_the_src():
+    with pytest.raises(ValueError, match="'the-src' .* starts with no known prefix"):
+        codec.decode("garbage", "the-src")
+
+
+def test_load_fails_loud_naming_an_unrecognised_form():
+    with pytest.raises(ValueError, match="what is this"):
+        codec.load("what is this")
+
+
+@needs_app
+@pytest.mark.parametrize(
+    "body", ["{ce:5}", "[1,2,3]", '"just a string"', "{id:'x',ce:[[,,]],l:[1,2"]
+)
+def test_load_names_the_input_for_a_malformed_or_non_object_body(body):
+    """A body that is not a puzzle object fails with a ValueError naming the input, whatever the
+    loader raises on it, and never returns a list or a string as the puzzle."""
+    scl = "scl" + lzstring.LZString().compressToBase64(body)
+
+    with pytest.raises(ValueError, match="not-a-puzzle-link"):
+        codec.decode(scl, "not-a-puzzle-link")
+
+
+def test_load_raises_a_clear_error_for_a_malformed_local_file(tmp_path):
+    bad = tmp_path / "puzzle.scl.txt"
+    bad.write_text("not an scl string")
+
+    with pytest.raises(ValueError, match=str(bad)):
+        codec.load(str(bad))
+
+
+def test_save_report_notes_the_short_link_when_over_limit(tmp_path, capsys):
+    basename = str(tmp_path / "puzzle")
+    codec.save_report(PUZZLE, basename, limit=10)
+    captured = capsys.readouterr()
+    assert "puzzle" in captured.out
+    assert "codec.shorten" in captured.out
+    assert "WARNING" not in captured.out
+    assert captured.err == ""
+
+
+def _puzzle_of_scl_length(n):
+    """A puzzle whose `dump_scl` is exactly `n` characters (a length of 3 mod 4: `scl` plus padded base64)."""
+    noise = "".join(f"{(i + 1) * 2654435761 % 2**32:08x}" for i in range(4000))
+    size = lambda m: len(codec.dump_scl({"pad": noise[:m]}))
+    lo, hi = 0, len(noise)
+    while (
+        lo < hi
+    ):  # the smallest pad that reaches n: the size never shrinks as the pad grows
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if size(mid) >= n else (mid + 1, hi)
+    assert size(lo) == n, f"no puzzle of {n} characters (got {size(lo)})"
+    return {"pad": noise[:lo]}
+
+
+def test_save_and_save_report_write_a_url_with_no_suffix_by_default(tmp_path, capsys):
+    codec.save(PUZZLE, str(tmp_path / "a"))
+    codec.save_report(PUZZLE, str(tmp_path / "b"))
+
+    expected = codec.BASE_URL + codec.dump_scl(PUZZLE) + "\n"
+    assert (tmp_path / "a.url.txt").read_text() == expected
+    assert (tmp_path / "b.url.txt").read_text() == expected
+
+
+def test_save_report_prints_the_byte_count_and_returns_it(tmp_path, capsys):
+    n = codec.save_report(PUZZLE, str(tmp_path / "puzzle"))
+
+    assert n == len(codec.dump_scl(PUZZLE))
+    assert capsys.readouterr().out == f"scl bytes: {n}\n"
+
+
+def test_save_report_default_threshold_for_the_short_link_note_is_15500(
+    tmp_path, capsys
+):
+    under = _puzzle_of_scl_length(15499)
+    over = _puzzle_of_scl_length(15503)
+
+    n = codec.save_report(under, str(tmp_path / "under"))
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == (f"scl bytes: {n}\n", "")
+    codec.save_report(over, str(tmp_path / "over"))
+    assert "codec.shorten" in capsys.readouterr().out
+
+
+def test_save_report_prints_no_note_at_exactly_the_limit(tmp_path, capsys):
+    puzzle = _puzzle_of_scl_length(1003)
+
+    n = codec.save_report(puzzle, str(tmp_path / "at"), limit=1003)
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == (f"scl bytes: {n}\n", "")
+    codec.save_report(puzzle, str(tmp_path / "over"), limit=1002)
+    assert "codec.shorten" in capsys.readouterr().out
+
+
+def test_save_writes_the_url_suffix_after_the_scl_and_one_newline(tmp_path):
+    basename = str(tmp_path / "puzzle")
+    codec.save(PUZZLE, basename, url_suffix="?setting-nogrid=true")
+    url = (tmp_path / "puzzle.url.txt").read_text()
+    assert url == codec.BASE_URL + codec.dump_scl(PUZZLE) + "?setting-nogrid=true\n"
+
+
+def _as_the_loader_writes_it(source):
+    """A tracked `source.json` (written by the old hand port) with the differences the loader makes: a compact
+    source's `t` title key is `title`, a colour gets its `#`, an empty `cages` is left out, and the rules hold a real
+    newline or quote where the fixture, written before the port decoded string escapes, holds a backslash and an `n` or `'`
+    (docs/research/2026-10-04-puzzleloader-vs-hand-ports.md)."""
+    puzzle = copy.deepcopy(source)
+    puzzle["metadata"]["rules"] = (
+        puzzle["metadata"]["rules"].replace("\\n", "\n").replace("\\'", "'")
+    )
+    if "t" in puzzle["metadata"]:
+        puzzle["metadata"]["title"] = puzzle["metadata"].pop("t")
+    for underlay in puzzle.get("underlays", []):
+        if underlay.get("stroke") == "ffffff":
+            underlay["stroke"] = "#ffffff"
+    if puzzle.get("cages") == []:
+        del puzzle["cages"]
+    return puzzle
+
+
+@needs_app
+@pytest.mark.parametrize(
+    "fixture, source", [("compact-position-sums", "compact-position-sums")]
+)
+def test_a_compact_source_decodes_through_the_loader_to_what_its_tracked_fixture_holds(
+    fixture, source
+):
+    link = (CODEC_FIXTURES / f"{fixture}.txt").read_text().strip()
+    tracked = json.loads((CODEC_FIXTURES / f"{source}.json").read_text())
+
+    assert codec.decode(link, fixture).puzzle == _as_the_loader_writes_it(tracked)
+
+
+def test_json_text_is_the_one_on_disk_shape_and_save_writes_it(tmp_path):
+    puzzle = {"metadata": {"title": "U\U0001fadb to N"}, "lines": [1]}
+    text = codec.json_text(puzzle)
+    assert text == (
+        '{\n  "metadata": {\n    "title": "U\U0001fadb to N"\n  },\n  "lines": [\n    1\n  ]\n}'
+    )
+    codec.save(puzzle, str(tmp_path / "p"))
+    assert (tmp_path / "p.json").read_text(encoding="utf-8") == text

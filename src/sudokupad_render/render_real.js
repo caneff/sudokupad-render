@@ -1,0 +1,246 @@
+// Screenshot how SudokuPad ACTUALLY renders a puzzle, in real Chrome.
+//
+// Setup (once):  npm i -g playwright && npx playwright install chromium
+// Run:           NODE_PATH="$(npm root -g)" node render_real.js [--record] [--har <file>] [--local [--grid]] [--viewbox] <src> <out.png> [<src> <out.png> ...]
+//   <src>  a sudokupad.app link carrying a full scl… puzzle, or a path to a .url.txt written by codec.save
+//   --local  <src> is a .scl.txt file instead, rendered with no link published: the browser's request
+//            for api/puzzle/local-<n> is answered with the file's scl, so any size loads (the long-URL
+//            cap is Cloudflare's, and a short link is public). It hides SudokuPad's cell grid ...
+//   --grid   ... unless --grid keeps it (the art builds draw their own grid; the LMD archive wants SudokuPad's)
+//   --har    the recording of SudokuPad's app to replay (default: $SUDOKUPAD_HAR, else ~/.cache/sudokupad-art/sudokupad.har)
+//   --record renders online instead and adds what the app loaded to that HAR (README, "Offline renders")
+//
+// A render makes no network request: SudokuPad's own app is replayed from the HAR, so a request the HAR
+// does not hold fails the render naming its URL. Third-party hosts (cookiebot, analytics, GTM) are aborted.
+// A short link (sudokupad.app/<id>) is refused: expanding it asks SudokuPad's server, so render its saved scl.
+//
+// A blank or clipped capture, or any other failed pair, exits non-zero and leaves nothing at that
+// out (an older file there is removed); a batch stops at the first failing pair. A write that dies
+// leaves no partial file at out (a kill can leave out.<pid>.tmp beside it).
+//
+// Pass more src/out pairs to shoot a batch in one warm browser — the color
+// iteration loop stays quick (browser launch amortizes over the batch).
+const fs = require('fs');
+const util = require('util');
+const { LINKS, APP_HOSTS, defaultHar, writeAtomic, requireHar, recordedPage, mergeHar } = require('./har_store.js');
+
+const resolveSrc = s => (!/^https?:/.test(s) && fs.existsSync(s)) ? fs.readFileSync(s, 'utf8').trim() : s;
+
+// SudokuPad exposes no "puzzle loaded" flag on window, and svg#svgrenderer already holds a
+// 24-element placeholder on the first frame, so completion is inferred: the svg's element count
+// and box unchanged for STABLE_MS, with more elements than the placeholder has. The 24 is measured
+// on one puzzle (docs/research/2026-09-28-sudokupad-render-completion-signal.md) and assumed for the
+// rest: a load whose placeholder is larger would be captured early with exit 0.
+const PLACEHOLDER_ELEMENTS = 24;
+const STABLE_MS = 300;
+
+async function waitForRender(pg) {
+  await pg.waitForFunction(
+    ([stableMs, placeholder]) => {
+      const s = document.querySelector('svg#svgrenderer');
+      if (!s) return false;
+      const n = s.querySelectorAll('*').length, r = s.getBoundingClientRect();
+      const sig = `${n} ${r.width}x${r.height}`, now = performance.now();
+      const w = window.__renderWatch || (window.__renderWatch = { sig: '', since: now });
+      if (w.sig !== sig) { w.sig = sig; w.since = now; }
+      return n > placeholder && now - w.since >= stableMs;
+    },
+    [STABLE_MS, PLACEHOLDER_ELEMENTS], { timeout: 30000, polling: 'raf' });
+}
+
+// SudokuPad opens its "already solved" dialog over the board of any puzzle that loads finished (one
+// that still carries its solution, or whose entered grid satisfies its rules), and an element
+// screenshot captures the dialog with the board. It opens a moment after the draw, so wait for it,
+// then close it with the app's own `Framework.closeDialog`. The wait is what every render without a
+// dialog pays.
+const DIALOG_WAIT_MS = 1500;
+
+async function closeSolvedDialog(pg) {
+  try { await pg.waitForSelector('.dialog', { state: 'visible', timeout: DIALOG_WAIT_MS }); } catch (e) { if (e.name !== 'TimeoutError') throw e; return; }
+  await pg.evaluate(() => Framework.closeDialog());
+  await pg.waitForSelector('.dialog', { state: 'hidden', timeout: 5000 });
+}
+
+// Decode the PNG in the page (no image dependency here) and refuse a single-colour image or one
+// smaller than the svg's own box at the page's device scale (1 px slack for rounding).
+async function checkCapture(pg, out, png, box) {
+  const { w, h, blank, dsf } = await pg.evaluate(async b64 => {
+    const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+    const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let blank = true;
+    for (let i = 4; i < d.length && blank; i += 4)
+      blank = d[i] === d[0] && d[i + 1] === d[1] && d[i + 2] === d[2] && d[i + 3] === d[3];
+    return { w: bmp.width, h: bmp.height, blank, dsf: devicePixelRatio };
+  }, Buffer.from(png).toString('base64'));
+  if (blank) throw new Error(`${out}: capture is blank (a single colour)`);
+  if (w + 1 < box.width * dsf || h + 1 < box.height * dsf)
+    throw new Error(`${out}: capture is ${w}x${h}px, smaller than the svg's ${box.width * dsf}x${box.height * dsf}px box`);
+}
+
+function withSettings(url, settings) {
+  const i = url.indexOf('#'), [base, frag] = i < 0 ? [url, ''] : [url.slice(0, i), url.slice(i)];
+  return base + (base.includes('?') ? '&' : '?') + settings.join('&') + frag;
+}
+
+// Every load hides SudokuPad's peeking-Sven image (`hidesvenpeek`, declared in app-settings.js v0.611.0).
+// A `--local` load also hides the cell grid unless `--grid`: the art builds draw their own, an archive
+// render wants SudokuPad's. A link keeps whatever grid setting its own URL carries.
+const settingsFor = ({ local, grid }) => ['hidesvenpeek', ...(local && !grid ? ['nogrid'] : [])].map(s => `setting-${s}=1`);
+
+// ---- The network: replay SudokuPad's app from a HAR, or record one -------------------------------------------
+//
+// Playwright's own HAR replay, not a hand-built cache (SudokuPad is not open source, so the HAR is git-ignored
+// and never published). Routes are tried newest first, so they are registered lowest priority first: the HAR,
+// then the page HTML for any puzzle path, then the third-party abort. `capture` adds the puzzle's own route
+// after all of them, so the scl a render hands over always beats whatever the HAR holds for that URL.
+const BLOCKED_HOSTS = /(^|\.)(cookiebot\.com|googletagmanager\.com|google-analytics\.com|plausible\.io|doubleclick\.net|api\.sudokupad\.com)$/;
+const ENCODED_FORMS = new RegExp(`^(${LINKS.prefixes.join('|')})`);
+// Playwright stores a response typed `text/*` as UTF-8 text, so a file served with the wrong type (SudokuPad
+// serves its .ttf fonts as text/html) loses its bytes and the replay draws the fallback font. Serve such a
+// response as application/octet-stream while recording, which Playwright keeps as base64.
+async function keepBinaryBytes(route) {
+  const resp = await route.fetch(), body = await resp.body(), headers = resp.headers();
+  const mangled = /^text\//.test(headers['content-type'] || '') && !Buffer.from(body.toString('utf8')).equals(body);
+  await route.fulfill({ response: resp, body, ...(mangled && { headers: { ...headers, 'content-type': 'application/octet-stream' } }) });
+}
+
+// `finish` closes the context, which is what writes a recording, and merges it into the HAR.
+async function attachNetwork(pg, { har, record = false }) {
+  const net = { missing: new Set(), blocked: new Set(), pending: new Set() }, fresh = `${har}.${process.pid}.rec`;
+  if (record) {
+    await pg.routeFromHAR(fresh, { update: true, updateContent: 'embed' });
+    await pg.route('**', keepBinaryBytes);
+  }
+  else {
+    const recorded = requireHar(har);
+    await pg.routeFromHAR(har, { notFound: 'abort' });
+    const page = recordedPage(recorded);
+    if (page) await pg.route(u => APP_HOSTS.includes(u.hostname), r =>
+      r.request().isNavigationRequest() ? r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: page }) : r.fallback());
+    // A request the HAR answered can still be reported failed: Chrome aborts a HEAD replayed with no body (SudokuPad
+    // HEADs a puzzle's `bgimage` before it draws it) after its 200 has gone through. Only a request that got no
+    // response is missing, and that is known a moment after the event, which `settled` waits for.
+    pg.on('requestfailed', r => {
+      const url = r.url();
+      net.pending.add(r.response().then(resp => { if (!resp && !net.blocked.has(url)) net.missing.add(url); }, () => net.missing.add(url)));
+    });
+  }
+  await pg.route(u => BLOCKED_HOSTS.test(u.hostname), r => { net.blocked.add(r.request().url()); return r.abort(); });
+  net.missingMessage = () => net.missing.size
+    ? `not in the HAR (${har}): ${[...net.missing].join(' ')}; record the puzzle that needs it with --record` : '';
+  net.settled = () => Promise.all([...net.pending]);
+  net.assertComplete = async () => { await net.settled(); if (net.missing.size) throw new Error(net.missingMessage()); };
+  net.finish = async ok => { await pg.context().close(); if (record && ok) mergeHar(har, fresh); else fs.rmSync(fresh, { force: true }); };
+  return net;
+}
+
+// A sudokupad.app link that names a puzzle by id, not by its body: SudokuPad's server expands it. Its token rule
+// (the `puzzle=` query, else the path) is `codec.link_token`'s, in Python; `test_render_har.py` checks the two agree.
+function shortLinkId(url) {
+  let u; try { u = new URL(url); } catch { return null; }
+  if (!APP_HOSTS.includes(u.hostname)) return null;
+  const path = u.pathname.slice(1);
+  // An encoded body is base64, which holds `/`: its whole path is the token, as in `codec.link_token`.
+  const token = u.searchParams.get('puzzle') ?? (ENCODED_FORMS.test(path) ? path : path.replace(/\/+$/, '').split('/').pop());
+  return ENCODED_FORMS.test(token) ? null : token;
+}
+
+// The viewBox is how a caller maps cells (64 units each, the grid's corner at 0,0) to pixels of the capture.
+const viewboxFile = out => out.replace(/\.png$/, '') + '.viewbox';
+
+async function capture(pg, src, out, { local, grid, viewbox, net }) {
+  let url;
+  const settings = settingsFor({ local, grid });
+  if (local) {
+    const scl = fs.readFileSync(src, 'utf8').trim(), id = `local-${Date.now()}`;
+    await pg.route(`**/api/puzzle/${id}*`, r => r.fulfill({ status: 200, contentType: 'text/plain', body: scl }));
+    url = withSettings(`https://sudokupad.app/${id}`, settings);
+  } else {
+    url = withSettings(resolveSrc(src), settings);
+    const id = shortLinkId(url);
+    if (id !== null) throw new Error(`${JSON.stringify(id)} is a short link: expanding it asks SudokuPad's server, which a render never reaches, so fetch it first ` +
+      `(codec.load, or the archive's saved scl) and render the saved .scl.txt with --local`);
+  }
+  const resp = await pg.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  // Online, the server refuses a long load URL (Cloudflare answers Big's 24,846-char one 431) and the page
+  // stays empty, so no svg ever appears: fail here naming the cause, not after waitForRender's 30 s. A replay
+  // answers every sudokupad.app navigation from the recorded page, so only --record, or an error status the
+  // recording itself holds, gets here.
+  if (resp && resp.status() >= 400) {
+    const tooLong = [413, 414, 431].includes(resp.status());
+    throw new Error(`HTTP ${resp.status()} loading a ${url.length}-char URL` +
+      (tooLong ? '; the server refuses a load URL this long, so render its .scl.txt with --local' : ''));
+  }
+  // dismiss the intro modal if it shows (best effort — not every load has one)
+  const start = pg.locator('button:has-text("Start Puzzle"), a:has-text("Start Puzzle")').first();
+  try { await start.waitFor({ state: 'visible', timeout: 4000 }); await start.click(); } catch {}
+  await waitForRender(pg);
+  await closeSolvedDialog(pg);
+  const board = pg.locator('svg#svgrenderer');
+  const box = await board.boundingBox();
+  if (!box) throw new Error(`${out}: svg#svgrenderer has no bounding box`);
+  const png = await board.screenshot();
+  // The dialog may open after the wait above (not seen on a loaded box, 2026-10-03).
+  if (await pg.locator('.dialog').first().isVisible())
+    throw new Error(`${out}: the solved dialog opened after the ${DIALOG_WAIT_MS} ms wait, so the capture holds it`);
+  await checkCapture(pg, out, png, box);
+  if (net) await net.assertComplete();
+  writeAtomic(out, png);
+  if (viewbox) writeAtomic(viewboxFile(out), await board.evaluate(svg => svg.getAttribute('viewBox')));
+}
+
+// A failed pair leaves nothing at `out`, so an older render there cannot pass for this one.
+async function shoot(pg, src, out, opts) {
+  if (opts.net) { await opts.net.settled(); opts.net.missing.clear(); }
+  try { await capture(pg, src, out, opts); }
+  catch (e) {
+    fs.rmSync(out, { force: true });
+    fs.rmSync(viewboxFile(out), { force: true });
+    if (opts.net) await opts.net.settled();
+    const missing = opts.net && opts.net.missingMessage();     // a missing script often shows as a render timeout
+    if (missing && !e.message.includes(missing)) e.message += `\n${missing}`;
+    if (!e.message.includes(out)) e.message = `${out}: ${e.message}`;   // Playwright's own errors never name it
+    throw e;
+  }
+  console.log('wrote', out);
+}
+
+const newPage = b => b.newPage({ viewport: { width: 1000, height: 1000 }, deviceScaleFactor: 2 });
+
+const USAGE = 'usage: render_real.js [--record] [--har <file>] [--local [--grid]] [--viewbox] <src> <out.png> [<src> <out.png> ...]';
+const FLAGS = ['local', 'grid', 'record', 'viewbox'];
+
+// Strict: a flag this does not know throws, so a mistyped one is never read as a source path.
+function parseArgs(argv) {
+  const { values, positionals } = util.parseArgs({ args: argv, allowPositionals: true, options: {
+    ...Object.fromEntries(FLAGS.map(f => [f, { type: 'boolean', default: false }])), har: { type: 'string' } } });
+  return { opts: { ...values }, args: positionals };
+}
+
+function usage(why) {
+  console.error((why ? `${why}\n` : '') + USAGE);
+  process.exit(2);
+}
+
+async function main() {
+  let parsed;
+  try { parsed = parseArgs(process.argv.slice(2)); } catch (e) { usage(e.message); }
+  const { opts, args } = parsed;
+  if (args.length < 2 || args.length % 2 || opts.har === '') usage();
+  const { chromium } = require('playwright');
+  const har = opts.har || defaultHar();
+  const b = await chromium.launch();
+  let net, ok = false;
+  try {
+    const pg = await newPage(b);
+    net = await attachNetwork(pg, { har, record: opts.record });
+    for (let i = 0; i < args.length; i += 2) await shoot(pg, args[i], args[i + 1], { ...opts, net });
+    ok = true;
+  } finally { if (net) await net.finish(ok); await b.close(); }
+}
+
+module.exports = { parseArgs, checkCapture, shoot, newPage, attachNetwork, shortLinkId };
+if (require.main === module) main().catch(e => { console.error(e.message); process.exit(1); });
