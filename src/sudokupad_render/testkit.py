@@ -1,6 +1,7 @@
 """Helpers more than one test file uses: the node/Playwright and HAR helpers and the codec fixtures.
 `conftest.py` keeps only the fixtures pytest must find there."""
 
+import base64
 import contextlib
 import json
 import os
@@ -189,3 +190,21 @@ def count_pixels(png, rgb):
         return n;
       }}, [b64, {rgb[0]}, {rgb[1]}, {rgb[2]}]));""")
     return int(result.stdout)
+
+
+def rgba(png: Path) -> tuple[int, int, bytes]:
+    """The width, height and RGBA bytes of `png`, decoded by Chromium."""
+    result = in_browser(f"""
+      const b64 = fs.readFileSync({str(png)!r}).toString('base64');
+      console.log(JSON.stringify(await pg.evaluate(async b64 => {{
+        const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], {{ type: 'image/png' }}));
+        const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+        const x = c.getContext('2d'); x.drawImage(bmp, 0, 0);
+        const d = x.getImageData(0, 0, c.width, c.height).data; let s = '';
+        for (let i = 0; i < d.length; i += 8192) s += String.fromCharCode(...d.subarray(i, i + 8192));
+        return [bmp.width, bmp.height, btoa(s)];
+      }}, b64)));""")
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    width, height, data = json.loads(result.stdout)
+    return width, height, base64.b64decode(data)

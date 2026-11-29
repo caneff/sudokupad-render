@@ -20,6 +20,24 @@ caneff/sudokupad-art#475.
 scl file. It runs `render_real.js` with the global `playwright` on `NODE_PATH`, one warm
 browser per launch, and raises `RenderError` naming the first output that failed.
 
+### State renders
+
+    screenshot([("puzzle.scl.txt", "before.png", []),
+                ("puzzle.scl.txt", "after.png", ["sl:r5c1", "vl:5", "ds", "sl:r1c2", "co:q"])])
+
+A triple `(source, png, actions)` is a state render: the action strings go through
+SudokuPad's own `act` after the puzzle loads and its dialogs close, then a deselect, so the
+app draws its blue digits, centre (`cd:`) and corner (`pm:`) marks and solver colours
+(`co:`, palette `0`-`9`, `a`-`t`). `sl:` adds to the selection, so deselect (`ds`) between
+cells. A state render also sets `setting-outlinesondigits=1` and
+`setting-conflictchecker=0`. An unknown action, a selection off the board or a mark with
+nothing selected fails the render, naming the output and the action, and writes no PNG.
+
+Each request loads on a fresh page in its own browser context. State renders are cached
+under `~/.cache/sudokupad-render/` (`$SUDOKUPAD_RENDER_CACHE` moves it), keyed by the
+source's text, the actions, the flags, the HAR's bytes and the renderer's code; a call
+whose every render is cached launches nothing. Renders without actions are not cached.
+
 ## The SCL codec
 
 Puzzle data is an lz-string blob.
@@ -44,7 +62,9 @@ screenshot the real app:
     npm i -g playwright && npx playwright install chromium      # once
     NODE_PATH="$(npm root -g)" node src/sudokupad_render/render_real.js out/foo.url.txt out/foo_real.png
 
-Usage: `render_real.js [--record] [--har <file>] [--local [--grid]] [--viewbox] <src> <out.png> [<src> <out.png> ...]`.
+Usage: `render_real.js [--record] [--har <file>] [--local [--grid]] [--viewbox] (<src> <out.png> [<src> <out.png> ...] | --requests <file.json | ->)`.
+`--requests` takes the batch as a JSON list of `{"src", "out", "actions"?}` (`-` reads stdin); an entry with
+`actions` is a state render (above).
 `--viewbox` also writes the board svg's viewBox beside each PNG (`out.viewbox`, `x y w h`; a cell is 64 units, the
 grid's corner is 0,0), which is how sudokupad-art's `render_compare.py --zoom` turns cells into pixels.
 Then read `out/foo_real.png`. It loads the puzzle in Chrome, dismisses the intro
