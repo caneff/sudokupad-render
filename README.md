@@ -40,6 +40,24 @@ under `~/.cache/sudokupad-render/` (`$SUDOKUPAD_RENDER_CACHE` moves it), keyed b
 source's text, the actions, the flags, the HAR's bytes and the renderer's code; a call
 whose every render is cached launches nothing. Renders without actions are not cached.
 
+## Cosmetics
+
+Add arrows, circles and small text labels to a puzzle file, so SudokuPad draws them:
+
+    from sudokupad_render import codec, cosmetics
+    puzzle = codec.load("puzzle.scl.txt")
+    cosmetics.add_line(puzzle, [(0.5, 0.5), (0.5, 3)], color="#ff0000", thickness=8, arrowhead=True)
+    cosmetics.add_overlay(puzzle, (2.5, 2.5), width=1, height=1, background_color="#00000000", border_color="#0000ff", thickness=4, rounded=True)
+    cosmetics.add_text(puzzle, (3.5, 0.5), "A", font_size=40, color="#0000ff")
+    cosmetics.save_scl(puzzle, "out/marked.scl.txt")
+
+Positions are `(row, col)` in cell units: the grid spans `0..N` and a cell's centre is `r + 0.5`.
+A line is stroke-only (`color`, `thickness`, `wayPoints`, `target: "overlay"`); `arrowhead`
+adds a second line of two wings. An overlay is a rectangle drawn in front of the grid
+(`center`, `width`, `height`, `rounded`, `backgroundColor`, and `borderColor` and `thickness`
+when given); SudokuPad fills a 6-digit colour at half opacity; 8 digits with alpha `ff` (`#00ff00ff`) are solid. Text is an overlay of size 0 with `text`,
+`fontSize` (pixels; a cell is 64) and `color`. Render the saved file with `screenshot`.
+
 ## The SCL codec
 
 Puzzle data is an lz-string blob.
