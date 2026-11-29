@@ -35,7 +35,7 @@ Positions are `(row, col)` in cell units: the grid spans `0..N` and a cell's cen
 A line is stroke-only (`color`, `thickness`, `wayPoints`, `target: "overlay"`); `arrowhead`
 adds a second line of two wings. An overlay is a rectangle drawn in front of the grid
 (`center`, `width`, `height`, `rounded`, `backgroundColor`, and `borderColor` and `thickness`
-when given); SudokuPad draws its fill at half opacity. Text is an overlay of size 0 with `text`,
+when given); SudokuPad fills a 6-digit colour at half opacity; 8 digits with alpha `ff` (`#00ff00ff`) are solid. Text is an overlay of size 0 with `text`,
 `fontSize` (pixels; a cell is 64) and `color`. Render the saved file with `screenshot`.
 
 ## The SCL codec

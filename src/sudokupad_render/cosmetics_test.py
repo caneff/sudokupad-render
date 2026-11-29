@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from sudokupad_render import codec, cosmetics
 from sudokupad_render.render_real import screenshot
@@ -13,9 +15,7 @@ from sudokupad_render.testkit import count_pixels, needs_app, needs_playwright
 PLAIN = Path(__file__).parent / "fixtures" / "har" / "plain.scl.txt"
 
 RED = (255, 0, 0)
-# SudokuPad draws an overlay's fill at half opacity over white:
-# #00ff00 lands on (127, 255, 127).
-GREEN_FILL = (127, 255, 127)
+GREEN = (0, 255, 0)
 BLUE = (0, 0, 255)
 
 
@@ -47,7 +47,7 @@ def test_add_line_makes_the_lines_list_when_the_puzzle_has_none() -> None:
     assert len(puzzle["lines"]) == 1
 
 
-def test_arrowhead_adds_two_wings_ending_on_the_tip() -> None:
+def test_arrowhead_adds_a_second_line_in_the_shafts_colour_and_thickness() -> None:
     puzzle: dict = {}
 
     cosmetics.add_line(
@@ -56,20 +56,10 @@ def test_arrowhead_adds_two_wings_ending_on_the_tip() -> None:
         color="#ff0000",
         thickness=6,
         arrowhead=True,
-        head_length=0.4,
     )
 
     shaft, head = puzzle["lines"]
     assert shaft["wayPoints"] == [[1.0, 0.5], [1.0, 2.5]]
-    left, tip, right = head["wayPoints"]
-    assert tip == [1.0, 2.5]
-    # Both wings sit head_length from the tip, one each side of the shaft, pointing
-    # back along it.
-    for wing in (left, right):
-        assert math.hypot(wing[0] - 1.0, wing[1] - 2.5) == pytest.approx(0.4)
-        assert wing[1] < 2.5
-    assert left[0] == pytest.approx(2.0 - right[0])
-    assert left[0] != pytest.approx(right[0])
     assert (head["color"], head["thickness"], head["target"]) == (
         "#ff0000",
         6,
@@ -77,12 +67,50 @@ def test_arrowhead_adds_two_wings_ending_on_the_tip() -> None:
     )
 
 
-def test_no_arrowhead_by_default() -> None:
+def test_arrowhead_needs_a_direction_and_a_failed_add_leaves_the_puzzle_alone() -> None:
     puzzle: dict = {}
 
-    cosmetics.add_line(puzzle, [(0, 0), (1, 1)], color="#ff0000", thickness=6)
+    with pytest.raises(ValueError, match="direction"):
+        cosmetics.add_line(
+            puzzle, [(1, 1), (1, 1)], color="#ff0000", thickness=6, arrowhead=True
+        )
+    with pytest.raises(ValueError, match="two points"):
+        cosmetics.add_line(puzzle, [(1, 1)], color="#ff0000", thickness=6)
 
-    assert len(puzzle["lines"]) == 1
+    assert puzzle == {}
+
+
+@given(
+    r0=st.floats(-5, 5),
+    c0=st.floats(-5, 5),
+    angle=st.floats(0, 2 * math.pi),
+    length=st.floats(0.5, 5),
+    head=st.floats(0.1, 1),
+)
+def test_arrowhead_wings_sweep_back_45_degrees_each_side_in_any_direction(
+    r0: float, c0: float, angle: float, length: float, head: float
+) -> None:
+    r1, c1 = r0 + length * math.sin(angle), c0 + length * math.cos(angle)
+    puzzle: dict = {}
+
+    cosmetics.add_line(
+        puzzle,
+        [(r0, c0), (r1, c1)],
+        color="#ff0000",
+        thickness=6,
+        arrowhead=True,
+        head_length=head,
+    )
+
+    left, tip, right = puzzle["lines"][1]["wayPoints"]
+    assert tip == [r1, c1]
+    back = math.atan2(r0 - r1, c0 - c1)  # from the tip back along the shaft
+    swept = []
+    for wing in (left, right):
+        assert math.hypot(wing[0] - r1, wing[1] - c1) == pytest.approx(head)
+        turn = math.atan2(wing[0] - r1, wing[1] - c1) - back
+        swept.append((turn + math.pi) % (2 * math.pi) - math.pi)
+    assert sorted(swept) == pytest.approx([-math.pi / 4, math.pi / 4])
 
 
 def test_add_overlay_carries_the_border_colour() -> None:
@@ -182,7 +210,7 @@ def test_added_line_overlay_and_text_each_show_in_the_png(tmp_path: Path) -> Non
         (2.5, 2.5),
         width=0.6,
         height=0.6,
-        background_color="#00ff00",
+        background_color="#00ff00ff",
         border_color="#00ff00",
         thickness=1,
     )
@@ -196,7 +224,7 @@ def test_added_line_overlay_and_text_each_show_in_the_png(tmp_path: Path) -> Non
         ]
     )
 
-    for colour in (RED, GREEN_FILL, BLUE):
+    for colour in (RED, GREEN, BLUE):
         assert count_pixels(tmp_path / "plain.png", colour) == 0
         assert count_pixels(tmp_path / "added.png", colour) > 0
 

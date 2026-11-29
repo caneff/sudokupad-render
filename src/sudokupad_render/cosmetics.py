@@ -13,6 +13,16 @@ from pathlib import Path
 from sudokupad_render import codec
 
 Point = tuple[float, float]
+_WING_ANGLE = math.radians(45)  # an arrowhead's wings sweep back this far each side
+
+
+def _line(way_points: list[list[float]], color: str, thickness: float) -> dict:
+    return {
+        "color": color,
+        "thickness": thickness,
+        "wayPoints": way_points,
+        "target": "overlay",
+    }
 
 
 def add_line(
@@ -31,38 +41,25 @@ def add_line(
     last segment.
     """
     points = [[row, col] for row, col in way_points]
-    lines = puzzle.setdefault("lines", [])
-    lines.append(
-        {
-            "color": color,
-            "thickness": thickness,
-            "wayPoints": points,
-            "target": "overlay",
-        }
-    )
-    if not arrowhead:
-        return
-    (r0, c0), (r1, c1) = points[-2], points[-1]
-    length = math.hypot(r1 - r0, c1 - c0)
-    if length == 0:
+    if len(points) < 2:
+        raise ValueError("a line needs at least two points")
+    if arrowhead and points[-2] == points[-1]:
         raise ValueError("an arrowhead needs a last segment with a direction")
-    ur, uc = (r1 - r0) / length, (c1 - c0) / length
-    cos = sin = math.sqrt(0.5)
+    lines = puzzle.setdefault("lines", [])
+    lines.append(_line(points, color, thickness))
+    if arrowhead:
+        (r0, c0), (r1, c1) = points[-2], points[-1]
+        length = math.hypot(r1 - r0, c1 - c0)
+        ur, uc = (r1 - r0) / length, (c1 - c0) / length
+        cos, sin = math.cos(_WING_ANGLE), math.sin(_WING_ANGLE)
 
-    def wing(side: int) -> list[float]:
-        return [
-            r1 - head_length * (ur * cos - side * uc * sin),
-            c1 - head_length * (uc * cos + side * ur * sin),
-        ]
+        def wing(side: int) -> list[float]:
+            return [
+                r1 - head_length * (ur * cos - side * uc * sin),
+                c1 - head_length * (uc * cos + side * ur * sin),
+            ]
 
-    lines.append(
-        {
-            "color": color,
-            "thickness": thickness,
-            "wayPoints": [wing(1), [r1, c1], wing(-1)],
-            "target": "overlay",
-        }
-    )
+        lines.append(_line([wing(1), [r1, c1], wing(-1)], color, thickness))
 
 
 def add_overlay(
@@ -78,7 +75,8 @@ def add_overlay(
 ) -> None:
     """Append a filled rectangle drawn in front of the grid.
 
-    `border_color` and `thickness` are left out unless given.
+    `border_color` and `thickness` are left out unless given. SudokuPad fills a
+    6-digit `background_color` at half opacity; 8 digits, alpha `ff`, are solid.
     """
     overlay: dict = {
         "center": list(center),
