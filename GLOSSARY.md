@@ -7,7 +7,8 @@ a puzzle or a solver state on it.
 
 **HAR**:
 The recording of SudokuPad's app that a render replays instead of reaching the
-network. It is SudokuPad's code and never enters a repo.
+network, shared with sudokupad-scripts, which owns it. It is SudokuPad's code
+and never enters a repo.
 _Avoid_: Cache, snapshot
 
 **State render**:

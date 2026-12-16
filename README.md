@@ -40,7 +40,7 @@ digit typed over a given) is not caught.
 Each request loads on a fresh page in its own browser context. State renders are cached
 under `~/.cache/sudokupad-render/` (`$SUDOKUPAD_RENDER_CACHE` moves it), keyed by the
 source's text, the actions, the flags, the HAR's bytes and the renderer's code; a call
-whose every render is cached launches nothing. Renders without actions are not cached.
+whose every render is cached launches nothing, so it does not refresh a stale HAR either. Renders without actions are not cached.
 
 ## Cosmetics
 
@@ -84,7 +84,7 @@ screenshot the real app:
     npm i -g playwright && npx playwright install chromium      # once
     NODE_PATH="$(npm root -g)" node src/sudokupad_render/render_real.js out/foo.url.txt out/foo_real.png
 
-Usage: `render_real.js [--record] [--har <file>] [--local [--grid]] [--viewbox] (<src> <out.png> [<src> <out.png> ...] | --requests <file.json | ->)`.
+Usage: `render_real.js [--har <file>] [--local [--grid]] [--viewbox] (<src> <out.png> [<src> <out.png> ...] | --requests <file.json | ->)`.
 `--requests` takes the batch as a JSON list of `{"src", "out", "actions"?}` (`-` reads stdin); an entry with
 `actions` is a state render (above).
 `--viewbox` also writes the board svg's viewBox beside each PNG (`out.viewbox`, `x y w h`; a cell is 64 units, the
@@ -101,43 +101,36 @@ loop stays quick:
 `--local` renders a `.scl.txt` file instead of a link, with no short link published, and hides SudokuPad's cell grid (`--grid` keeps it; the LMD archive does):
 the browser's request for the puzzle is answered with the file's scl, so any size
 loads (the long-URL cap is Cloudflare's: online, a link past it fails at once with `HTTP 431`; a replay serves the
-recorded page, so a long `scl…` link loads offline, and `--record` is where the 431 shows).
+recorded page, so a long `scl…` link loads offline).
 
     NODE_PATH="$(npm root -g)" node src/sudokupad_render/render_real.js --local out/foo.scl.txt out/foo_real.png
 
 ### Offline renders
 
-A render makes no network request. SudokuPad's own app still draws the board (we never re-implement it),
-but it is replayed from a recording, a HAR, through Playwright's `routeFromHAR`. The HAR is
-the one `--har <file>` names, else `$SUDOKUPAD_HAR`, else `~/.cache/sudokupad-art/sudokupad.har`. It is
-SudokuPad's code, which is not open source, so it never goes in the repo (`*.har` is git-ignored) or
-anywhere public. Its absence is an error that says so.
+SudokuPad's own app still draws the board (we never re-implement it), but it is replayed from a recording, a
+HAR, through Playwright's `routeFromHAR`. The recording and everything done to it belong to
+[sudokupad-scripts](https://github.com/chinstrap45/sudokupad-scripts)' `live/cache.mjs`, which this renderer
+loads from a checkout beside this repo's (any folder above the renderer is searched, so a worktree or another
+repo's `.venv` finds it too). Set it up once, beside this checkout:
 
-- A request the HAR does not hold fails the render, exits non-zero and names the URL, and writes no PNG.
-  It never falls back to the network. Cookiebot, analytics, Google Tag Manager and SudokuPad's
-  solve-counter host are aborted instead and never fail a render.
+    git clone https://github.com/chinstrap45/sudokupad-scripts && (cd sudokupad-scripts && npm install)
+
+The recording is the one `--har <file>` names, else `$SUDOKUPAD_HAR`, else
+`${XDG_CACHE_HOME:-~/.cache}/sudokupad-scripts/live/sudokupad.har`, shared with that repo's live checks. It is
+SudokuPad's code, which is not open source, so it never goes in a repo (`*.har` is git-ignored) or anywhere public.
+
+- **A fresh, complete recording needs no network**, except for a puzzle the render was not handed.
+- **A missing recording is made, and a stale one refreshed** (older than 24 hours and SudokuPad's version has
+  changed). `LIVE_REFRESH=1` refreshes now; `LIVE_OFFLINE=1` never touches the network. `live/README.md` there has
+  the rules.
+- **A file the recording lacks** (an emoji nobody has drawn, a font, a puzzle's `bgimage`) is fetched and kept.
+  With `LIVE_OFFLINE=1`, or when the network cannot answer, the render fails naming the URL and writes no PNG.
+- Cookiebot, analytics, Google Tag Manager and SudokuPad's solve-counter host are aborted and never fail a render.
 - The page's HTML is served for any puzzle path, because `--local` loads a new `local-<time>` path each time
   and the page is the same document for every id (sudokupad-art `docs/research/2026-10-04-offline-render-har.md`).
   The puzzle request is answered from your file ahead of the HAR, and a HAR never holds one.
 - **Short links are refused.** Expanding `sudokupad.app/<id>` is the app's request for `api/puzzle/<id>`, a
-  lookup on SudokuPad's server. Offline renders take `.scl.txt` files (`--local`) and links carrying the full
+  lookup on SudokuPad's server. Renders take `.scl.txt` files (`--local`) and links carrying the full
   `scl…`; fetch a short link first (`codec.load`, or the archive's saved scl) and render the saved file.
-- **Record, and re-record to refresh.** `--record` renders online and adds what the app loaded to the HAR
-  (an existing HAR keeps its other entries; delete it first to start over; recorders finishing together
-  each keep theirs, through a `<har>.lock` file). Record across puzzles that use the features we render,
-  so the files they load lazily land in it: the fixtures in `src/sudokupad_render/fixtures/har/` cover fog, emoji (`emoji-archive` is
-  the set the LMD archive draws), a solved puzzle (its dialog loads `images/toby-icon.png` and
-  `images/sventoby-icon.png`) and a puzzle font (SudokuPad's `?puzzlefont=`), one command each because `--local`
-  applies to every pair:
-
-        NODE_PATH="$(npm root -g)" node src/sudokupad_render/render_real.js --record --local src/sudokupad_render/fixtures/har/plain.scl.txt out/a.png src/sudokupad_render/fixtures/har/fog.scl.txt out/b.png src/sudokupad_render/fixtures/har/emoji.scl.txt out/c.png src/sudokupad_render/fixtures/har/emoji-archive.scl.txt out/e.png src/sudokupad_render/fixtures/har/solved.scl.txt out/f.png
-        NODE_PATH="$(npm root -g)" node src/sudokupad_render/render_real.js --record src/sudokupad_render/fixtures/har/font.url.txt out/d.png
-
-  A render that fails naming a missing URL (an emoji nobody recorded, a font) is fixed the same way: `--record`
-  the puzzle that needs it. A new SudokuPad version is a re-record.
-- **An image a puzzle embeds** (its `bgimage`, such as `i.imgur.com/7ftpArF.png` in archive puzzle 000KFK) is
-  puzzle content, not analytics, and `--record` keeps it like any other response (`BLOCKED_HOSTS` is the only
-  list it drops). SudokuPad HEADs such an image before drawing it, and Chrome reports a replayed HEAD as
-  aborted although its 200 went through; the replay ignores that report, since only a request that got no
-  response is missing. A third-party image therefore needs the puzzle itself recorded once:
-  `node src/sudokupad_render/render_real.js --record --local <link>.scl.txt out/x.png`.
+- To warm the recording before working offline, render the puzzles in `src/sudokupad_render/fixtures/har/`,
+  which between them load fog, emoji, the solved dialog's images and a puzzle font.

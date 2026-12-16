@@ -87,9 +87,9 @@ def _change_har(
 def _change_renderer(
     scl: Path, har: Path, patch: pytest.MonkeyPatch
 ) -> tuple[list[str], dict[str, bool]]:
-    store = har.with_name("har_store.js")
-    store.write_text(render_real.HAR_STORE.read_text() + "\n// a new version\n")
-    patch.setattr(render_real, "HAR_STORE", store)
+    changed = har.with_name("shared_recording.js")
+    changed.write_text(render_real.SHARED_RECORDING.read_text() + "\n// new\n")
+    patch.setattr(render_real, "SHARED_RECORDING", changed)
     return ["vl:1"], {}
 
 
@@ -159,15 +159,31 @@ def test_a_failed_render_caches_nothing(tmp_path: Path, scl: Path) -> None:
     assert len(launched) == 2
 
 
-@needs_node
-@pytest.mark.parametrize("env", [None, "/somewhere/else.har"], ids=["default", "env"])
-def test_the_cache_reads_the_same_har_as_the_renderer(
-    monkeypatch: pytest.MonkeyPatch, env: str | None
+def test_a_render_that_adds_to_the_har_is_cached_under_the_har_it_left(
+    tmp_path: Path, scl: Path, har: Path
 ) -> None:
-    if env is None:
-        monkeypatch.delenv("SUDOKUPAD_HAR", raising=False)
-    else:
-        monkeypatch.setenv("SUDOKUPAD_HAR", env)
+    def fill_a_miss() -> None:
+        har.write_text('{"log": {"entries": [1]}}')
+
+    with no_renderer(draw=True, during=fill_a_miss) as launched:
+        render_real.screenshot([(scl, tmp_path / "a.png", ["vl:1"])])
+        render_real.screenshot([(scl, tmp_path / "b.png", ["vl:1"])])
+    assert len(launched) == 1
+
+
+@needs_node
+@pytest.mark.parametrize(
+    "env",
+    [{}, {"SUDOKUPAD_HAR": "/somewhere/else.har"}, {"XDG_CACHE_HOME": "/elsewhere"}],
+    ids=["default", "env", "xdg"],
+)
+def test_the_cache_reads_the_same_har_as_the_renderer(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+) -> None:
+    for name in ("SUDOKUPAD_HAR", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
     assert render_real.default_har() == Path(renderer_default_har())
 
 

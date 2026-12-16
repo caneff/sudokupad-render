@@ -15,7 +15,9 @@ from pathlib import Path
 import pytest
 
 from sudokupad_render import codec
-from sudokupad_render.testkit import har_entry, write_har
+from sudokupad_render.testkit import ENV, har_entry, needs_playwright, write_har
+
+pytestmark = pytest.mark.usefixtures("offline")
 
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
 
@@ -84,16 +86,39 @@ def test_the_loader_reads_the_recording_without_pulling_in_the_screenshot_tool()
         text=True,
         check=True,
     ).stdout.split()
-    assert "har_store.js" in loaded and "render_real.js" not in loaded
+    assert "shared_recording.js" in loaded and "render_real.js" not in loaded
 
 
 @needs_node
-def test_a_missing_recording_is_an_environment_error_that_names_the_record_step(
+def test_a_recording_that_cannot_be_had_is_an_environment_error_that_says_why(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("SUDOKUPAD_HAR", str(tmp_path / "none.har"))
-    with pytest.raises(RuntimeError, match=r"none\.har.*--record"):
+    with pytest.raises(RuntimeError, match="no recording to replay"):
         codec.decode("fpuzzlesABC", "src")
+
+
+@needs_playwright
+@pytest.mark.parametrize("script", ["sudokupad_loader.js", "render_real.js"])
+def test_without_the_sibling_checkout_the_error_names_where_it_looked(tmp_path, script):
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    for name in ("shared_recording.js", "sudokupad_links.json", script):
+        shutil.copy(Path(__file__).parent / name, alone / name)
+    scl = tmp_path / "p.scl.txt"
+    scl.write_text("sclAAAA")
+    args = ["--local", str(scl), str(tmp_path / "out.png")]
+    result = subprocess.run(
+        ["node", str(alone / script), *(args if script == "render_real.js" else [])],
+        env=ENV,
+        input="fpuzzlesABC",
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode != 0
+    assert str(tmp_path / "sudokupad-scripts" / "live" / "cache.mjs") in result.stderr
+    assert "git clone https://github.com/chinstrap45/sudokupad-scripts" in result.stderr
 
 
 @needs_node

@@ -3,16 +3,16 @@
 //   echo -n "<fpuz…|ctc…|scl…>" | node sudokupad_loader.js        prints the puzzle as JSON
 //
 // `PuzzleLoader.parsePuzzleData(id)` is SudokuPad's own conversion of an encoded body (`scl`, `ctc`, `fpuz`,
-// `fpuzzles`) into puzzle JSON; the app files come from the recording `render_real.js` replays (`har_store.js`: the HAR at
-// $SUDOKUPAD_HAR, else ~/.cache/sudokupad-art/sudokupad.har), never from the repo, because SudokuPad is not
-// open source. docs/research/2026-10-03-sudokupad-puzzleloader-in-node.md has the probe this is built from.
+// `fpuzzles`) into puzzle JSON; the app files come from the recording `render_real.js` replays
+// (`shared_recording.js`), never from the repo, because SudokuPad is not open source. docs/research/2026-10-03-sudokupad-puzzleloader-in-node.md has the probe this is built from.
 //
 // Exit 1 and a message on stderr when the body does not parse (`parsePuzzleData` hands the input string back on
-// a parse error instead of throwing, so a string result is that failure); exit 2 when the recording is missing,
+// a parse error instead of throwing, so a string result is that failure); exit 2 when the recording cannot be had,
 // holds no loader or holds code that does not load, which is the environment, not the link.
 const crypto = require('crypto');
+const os = require('os');
 const vm = require('vm');
-const { defaultHar, requireHar, recordedFile } = require('./har_store.js');
+const { sharedRecording } = require('./shared_recording.js');
 
 // puzpatcher.bundle.js is fpuzzlesdecoder.js, puzzlezipper.js, lzipper.js and puzpatcher.js in one file: it
 // defines `loadFPuzzle` (the f-puzzles converter) and `PuzzleZipper` (the compact-format unzipper) that
@@ -20,7 +20,7 @@ const { defaultHar, requireHar, recordedFile } = require('./har_store.js');
 const APP_FILES = ['puzpatcher.bundle.js', 'puzzleloader.js'];
 
 // Anything that goes wrong here is the recording or the environment, never the link.
-function loadApp(har) {
+function loadApp(har, recordedFile) {
   const logs = [], sink = (...args) => logs.push(args.map(String).join(' '));
   // The app's code reaches for `md5Digest` (a page global, defined in a file outside the loader) to name an f-puzzles
   // puzzle; Node's md5 stands in. No fetch, window or document is given: the loader needs none to parse.
@@ -30,11 +30,19 @@ function loadApp(har) {
   });
   for (const name of APP_FILES) {
     const source = recordedFile(har, name);
-    if (!source) throw new Error(`the recording holds no ${name}: re-record it (README, "Offline renders")`);
+    if (!source) throw new Error(`the recording holds no ${name}: refresh it with LIVE_REFRESH=1 (README, "Offline renders")`);
     try { vm.runInContext(source, context, { filename: name }); }
     catch (e) { throw new Error(`the recorded ${name} does not load in plain Node (${e.message}): SudokuPad may have changed it`); }
   }
   return { loader: vm.runInContext('PuzzleLoader', context), logs };
+}
+
+// The shared recording, recorded or refreshed first when it is due. The module does that only on the way to routing a
+// page, so it is handed one that routes nothing.
+async function readApp() {
+  const cache = sharedRecording();
+  await cache.routeSudokuPad({ route: async () => {}, routeFromHAR: async () => {} });
+  return loadApp(cache.readHar(cache.harPath(process.env, os.homedir())), cache.recordedFile);
 }
 
 async function parseLink(encoded, { loader, logs }) {
@@ -45,7 +53,7 @@ async function parseLink(encoded, { loader, logs }) {
 
 async function main() {
   let app;
-  try { app = loadApp(requireHar(defaultHar())); }
+  try { app = await readApp(); }
   catch (e) { console.error(e.message); process.exit(2); }
   let input = '';
   for await (const chunk of process.stdin) input += chunk;

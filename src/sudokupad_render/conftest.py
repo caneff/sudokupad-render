@@ -4,6 +4,8 @@ import socket
 
 import pytest
 
+from sudokupad_render.testkit import ENV
+
 
 @pytest.fixture(autouse=True)
 def refuse_network(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -30,3 +32,12 @@ def own_render_cache(
     monkeypatch.setenv(
         "SUDOKUPAD_RENDER_CACHE", str(tmp_path_factory.mktemp("render-cache"))
     )
+
+
+@pytest.fixture
+def offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shared recording module never reaches the network: a test with a stand-in HAR
+    must not have it record SudokuPad over it, or fetch what the HAR lacks."""
+    monkeypatch.setenv("LIVE_OFFLINE", "1")
+    if ENV is not None:
+        monkeypatch.setitem(ENV, "LIVE_OFFLINE", "1")

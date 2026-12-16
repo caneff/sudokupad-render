@@ -18,7 +18,7 @@ ROOT = os.path.dirname(
     os.path.abspath(__file__)
 )  # the package dir: the scripts and fixtures sit here
 SCRIPT = str(render_real.SCRIPT)
-HAR_STORE = os.path.join(ROOT, "har_store.js")
+SHARED_RECORDING = str(render_real.SHARED_RECORDING)
 CODEC_FIXTURES = Path(ROOT) / "fixtures" / "codec"
 STATE_FIXTURE = Path(ROOT) / "fixtures" / "state" / "white-dot.json"
 
@@ -51,9 +51,10 @@ def needs_playwright(test):
 
 
 def renderer_default_har():
-    """The recording of SudokuPad's app that `sudokupad_loader.js` reads: `$SUDOKUPAD_HAR`, else its default path."""
+    """The path `render_real.js` and `sudokupad_loader.js` take the recording from: the shared module's `harPath`."""
+    script = f"require({SHARED_RECORDING!r}).sharedRecording().harPath(process.env, require('os').homedir())"
     probe = subprocess.run(
-        ["node", "-p", f"require({HAR_STORE!r}).defaultHar()"],
+        ["node", "-p", script],
         capture_output=True,
         text=True,
         check=True,
@@ -62,8 +63,8 @@ def renderer_default_har():
 
 
 needs_app = pytest.mark.skipif(
-    not shutil.which("node") or not Path(renderer_default_har()).exists(),
-    reason="node, or the recording of SudokuPad's app (render_real.js --record), is missing",
+    not shutil.which("node") or not render_real.default_har().exists(),
+    reason="node, or the recording of SudokuPad's app (made by any render), is missing",
 )
 
 
@@ -85,9 +86,10 @@ def parse_args(argv):
 
 
 @contextlib.contextmanager
-def no_renderer(exit_code=0, stderr="", draw=False):
+def no_renderer(exit_code=0, stderr="", draw=False, during=lambda: None):
     """Every launch of `render_real.js` in the block is recorded instead of run: it exits `exit_code` having
     written `stderr`. Yields the list of launches, each `{"argv": <its arguments>, "requests": <its batch>}`.
+    `during` runs inside each launch.
     It writes no file, unless `draw`: then the k-th launch (from 1) writes `<src text>|<actions>|launch <k>` at
     each request's out, and `0 0 1 1` at its viewbox file under `--viewbox`."""
     launched, run = [], subprocess.run
@@ -95,6 +97,7 @@ def no_renderer(exit_code=0, stderr="", draw=False):
     def record(argv, **kw):
         if list(argv[:2]) != ["node", SCRIPT]:
             return run(argv, **kw)
+        during()
         requests = json.loads(kw["input"]) if kw.get("input") else None
         launched.append({"argv": argv[2:], "requests": requests})
         for r in (requests or []) if draw else []:
