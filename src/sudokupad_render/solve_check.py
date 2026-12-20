@@ -5,7 +5,7 @@ import json
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from sudokupad_render import render_real
 from sudokupad_render.render_real import RenderError
@@ -22,7 +22,7 @@ class SolveResult(NamedTuple):
     conflicts: int
 
 
-def solution_cells(puzzle: Mapping[str, Any]) -> dict[tuple[int, int], int]:
+def solution_cells(puzzle: dict) -> dict[tuple[int, int], int]:
     """The cells a solver types to solve `puzzle`, as `{(row, col): digit}`.
 
     `puzzle` is a decoded one (`cells` and `metadata.solution`); rows and columns
@@ -73,5 +73,9 @@ def solve_check(puzzle: Path, cells: Mapping[tuple[int, int], int]) -> SolveResu
     if done.returncode:
         reason = done.stderr.strip() or f"solve_check.js exited {done.returncode}"
         raise RenderError(None, reason)
-    result = json.loads(done.stdout)
-    return SolveResult(result["solved"], result["conflicts"])
+    try:
+        result = json.loads(done.stdout)
+        return SolveResult(result["solved"], result["conflicts"])
+    except (ValueError, KeyError) as e:
+        reason = f"solve_check.js printed no result ({e}): {done.stdout[:200]!r}"
+        raise RenderError(None, reason) from e

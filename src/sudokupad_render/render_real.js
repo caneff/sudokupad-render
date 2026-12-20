@@ -204,9 +204,9 @@ const onAppOrigin = url => url.replace(/^https:\/\/www\.sudokupad\.app\//, 'http
 const viewboxFile = out => out.replace(/\.png$/, '') + '.viewbox';
 
 // Open `src` in the replayed app and wait until its board is drawn and any solved dialog is closed.
-async function loadPuzzle(pg, src, { local, grid, actions, net }) {
+async function loadPuzzle(pg, src, { local, grid, actions, net, settings: more = [] }) {
   let url;
-  const settings = settingsFor({ local, grid, actions });
+  const settings = [...settingsFor({ local, grid, actions }), ...more];
   if (local) {
     const scl = fs.readFileSync(src, 'utf8').trim(), id = `local-${Date.now()}`;
     await pg.route(`**/api/puzzle/${id}*`, r => r.fulfill({ status: 200, contentType: 'text/plain', body: scl }));
