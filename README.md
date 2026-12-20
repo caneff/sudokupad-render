@@ -37,6 +37,15 @@ the palette, or a mark, colour or clear with nothing selected fails the render, 
 output and the action, and writes no PNG. An action the app takes that changes nothing (a
 digit typed over a given) is not caught.
 
+`solve_check(puzzle, cells)` (`solve_check.py`) types a solution the way a solver does and
+reports `SolveResult(solved, conflicts)`: whether SudokuPad's solved dialog opened, and how
+many conflict marks show (the conflict checker stays on). `puzzle` is an scl file and `cells`
+maps `(row, col)`, from 1 over the whole board, to a digit. `solution_cells(puzzle)` reads
+those cells off a decoded puzzle's `metadata.solution`: every cell whose character is not
+`?` or `.`, minus the givens; it raises `ValueError` for a puzzle with no solution string.
+One browser process per call, because only the first puzzle loaded in a page session takes
+typed input.
+
 Each request loads on a fresh page in its own browser context. State renders are cached
 under `~/.cache/sudokupad-render/` (`$SUDOKUPAD_RENDER_CACHE` moves it), keyed by the
 source's text, the actions, the flags, the HAR's bytes and the renderer's code; a call

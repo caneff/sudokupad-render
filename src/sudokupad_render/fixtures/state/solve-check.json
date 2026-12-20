@@ -1,0 +1,7 @@
+{
+  "id": "solve-check-fixture",
+  "cellSize": 50,
+  "cells": [[{"value": 1}, {}, {}, {}], [{}, {}, {"value": 1}, {}], [{}, {}, {}, {}], [{}, {}, {}, {}]],
+  "regions": [[[0, 0], [0, 1], [1, 0], [1, 1]], [[0, 2], [0, 3], [1, 2], [1, 3]], [[2, 0], [2, 1], [3, 0], [3, 1]], [[2, 2], [2, 3], [3, 2], [3, 3]]],
+  "metadata": {"title": "Solve check fixture", "author": "nobody", "rules": "A made-up 4x4 with a solution, for the solve check.", "solution": "1234341221434321"}
+}
