@@ -14,7 +14,7 @@ const { newPage, attachNetwork, loadPuzzle } = require('./render_real.js');
 
 // After the last digit the app opens its solved dialog within a moment; a board it does not solve opens none.
 const DIALOG_WAIT_MS = 3000;
-const SOLVED_TEXT = /solved the puzzle/i;
+const SOLVED_TEXT = /Congrats/i;   // the app's header on every solved dialog; a puzzle's own message replaces only the body
 
 async function typeCells(pg, cells) {
   const bad = await pg.evaluate(cells => {
