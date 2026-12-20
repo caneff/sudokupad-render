@@ -203,9 +203,10 @@ const onAppOrigin = url => url.replace(/^https:\/\/www\.sudokupad\.app\//, 'http
 // The viewBox is how a caller maps cells (64 units each, the grid's corner at 0,0) to pixels of the capture.
 const viewboxFile = out => out.replace(/\.png$/, '') + '.viewbox';
 
-async function capture(pg, src, out, { local, grid, viewbox, net, actions }) {
+// Open `src` in the replayed app and wait until its board is drawn and any solved dialog is closed.
+async function loadPuzzle(pg, src, { local, grid, actions, net, settings: more = [] }) {
   let url;
-  const settings = settingsFor({ local, grid, actions });
+  const settings = [...settingsFor({ local, grid, actions }), ...more];
   if (local) {
     const scl = fs.readFileSync(src, 'utf8').trim(), id = `local-${Date.now()}`;
     await pg.route(`**/api/puzzle/${id}*`, r => r.fulfill({ status: 200, contentType: 'text/plain', body: scl }));
@@ -233,6 +234,10 @@ async function capture(pg, src, out, { local, grid, viewbox, net, actions }) {
   await waitForRender(pg);
   if (net) { await net.settled(); await waitForRender(pg); }
   await closeSolvedDialog(pg);
+}
+
+async function capture(pg, src, out, { local, grid, viewbox, net, actions }) {
+  await loadPuzzle(pg, src, { local, grid, actions, net });
   if (actions) { await applyActions(pg, actions); await waitForRender(pg); }
   const board = pg.locator('svg#svgrenderer');
   const box = await board.boundingBox();
@@ -318,5 +323,5 @@ async function main() {
   } finally { await b.close(); }
 }
 
-module.exports = { parseArgs, writeAtomic, checkCapture, shoot, newPage, attachNetwork, shortLinkId };
+module.exports = { parseArgs, writeAtomic, checkCapture, shoot, newPage, attachNetwork, shortLinkId, loadPuzzle };
 if (require.main === module) main().catch(e => { console.error(e.message); process.exit(1); });
