@@ -172,7 +172,10 @@ def test_a_render_during_which_the_har_changes_is_not_cached_and_the_next_one_is
         har.write_text('{"log": {"entries": [1]}}')
 
     with no_renderer(draw=True, during=fill_a_miss) as launched:
-        for name in ("a", "b", "c"):
+        render_real.screenshot([(scl, tmp_path / "a.png", ["vl:1"])])
+        cache = render_real.cache_dir()
+        assert not cache.exists() or not any(cache.iterdir())
+        for name in ("b", "c"):
             render_real.screenshot([(scl, tmp_path / f"{name}.png", ["vl:1"])])
     assert len(launched) == 2
     assert (tmp_path / "c.png").read_text().endswith("launch 2")
