@@ -1,15 +1,19 @@
-"""Shared test plumbing: the one network ban. Plain helpers live in `testkit.py`."""
+"""Shared test plumbing: the network bans, one for Python and one for the renderer's
+node side. Plain helpers live in `testkit.py`."""
 
 import socket
 
 import pytest
 
+from sudokupad_render.testkit import ENV
+
 
 @pytest.fixture(autouse=True)
 def refuse_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Any fetch or socket connection fails loudly.
+    """Any fetch or socket connection from Python fails loudly.
 
-    So a test proves the code stayed offline.
+    So a test proves the Python code stayed offline. Node, which this cannot reach, is
+    kept off by `offline`.
     """
 
     def refuse(*args: object, **kwargs: object) -> None:
@@ -30,3 +34,24 @@ def own_render_cache(
     monkeypatch.setenv(
         "SUDOKUPAD_RENDER_CACHE", str(tmp_path_factory.mktemp("render-cache"))
     )
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shared recording module never reaches the network (`LIVE_OFFLINE=1`).
+
+    So no test records SudokuPad over a stand-in HAR, refreshes the real one, waits on
+    a live run's lock or fetches what a HAR lacks. A test of a miss allows it with
+    `online`.
+    """
+    monkeypatch.setenv("LIVE_OFFLINE", "1")
+    if ENV is not None:
+        monkeypatch.setitem(ENV, "LIVE_OFFLINE", "1")
+
+
+@pytest.fixture
+def online(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lifts `offline`'s ban, for a test whose renderer must reach the network."""
+    monkeypatch.delenv("LIVE_OFFLINE")
+    if ENV is not None:
+        monkeypatch.delitem(ENV, "LIVE_OFFLINE")

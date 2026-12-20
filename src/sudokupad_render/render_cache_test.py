@@ -87,9 +87,9 @@ def _change_har(
 def _change_renderer(
     scl: Path, har: Path, patch: pytest.MonkeyPatch
 ) -> tuple[list[str], dict[str, bool]]:
-    store = har.with_name("har_store.js")
-    store.write_text(render_real.HAR_STORE.read_text() + "\n// a new version\n")
-    patch.setattr(render_real, "HAR_STORE", store)
+    changed = har.with_name("shared_recording.js")
+    changed.write_text(render_real.SHARED_RECORDING.read_text() + "\n// new\n")
+    patch.setattr(render_real, "SHARED_RECORDING", changed)
     return ["vl:1"], {}
 
 
@@ -159,15 +159,41 @@ def test_a_failed_render_caches_nothing(tmp_path: Path, scl: Path) -> None:
     assert len(launched) == 2
 
 
-@needs_node
-@pytest.mark.parametrize("env", [None, "/somewhere/else.har"], ids=["default", "env"])
-def test_the_cache_reads_the_same_har_as_the_renderer(
-    monkeypatch: pytest.MonkeyPatch, env: str | None
+def test_a_render_during_which_the_har_changes_is_not_cached_and_the_next_one_is(
+    tmp_path: Path, scl: Path, har: Path
 ) -> None:
-    if env is None:
-        monkeypatch.delenv("SUDOKUPAD_HAR", raising=False)
-    else:
-        monkeypatch.setenv("SUDOKUPAD_HAR", env)
+    """The change may be this render's own miss or another writer's refresh.
+
+    Either way the png cannot be tied to one HAR, so it is cached under neither the HAR
+    as it stood before the launch nor the one after it.
+    """
+
+    def fill_a_miss() -> None:  # the same entry each time: only launch 1 changes it
+        har.write_text('{"log": {"entries": [1]}}')
+
+    with no_renderer(draw=True, during=fill_a_miss) as launched:
+        render_real.screenshot([(scl, tmp_path / "a.png", ["vl:1"])])
+        cache = render_real.cache_dir()
+        assert not cache.exists() or not any(cache.iterdir())
+        for name in ("b", "c"):
+            render_real.screenshot([(scl, tmp_path / f"{name}.png", ["vl:1"])])
+    assert len(launched) == 2
+    assert (tmp_path / "c.png").read_text().endswith("launch 2")
+
+
+@needs_node
+@pytest.mark.parametrize(
+    "env",
+    [{}, {"SUDOKUPAD_HAR": "/somewhere/else.har"}, {"XDG_CACHE_HOME": "/elsewhere"}],
+    ids=["default", "env", "xdg"],
+)
+def test_the_cache_reads_the_same_har_as_the_renderer(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+) -> None:
+    for name in ("SUDOKUPAD_HAR", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
     assert render_real.default_har() == Path(renderer_default_har())
 
 

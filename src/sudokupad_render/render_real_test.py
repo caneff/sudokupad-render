@@ -1,7 +1,7 @@
 """`render_real.js` fails loud instead of writing a bad screenshot.
 
 The renderer is driven through its command line, or through its exported `shoot` and `checkCapture`
-(and `har_store.js`'s `writeAtomic`) with a stubbed page or `fs` where a failure cannot be produced from
+(and its `writeAtomic`) with a stubbed page or `fs` where a failure cannot be produced from
 outside. The pages are local `file://` pages (a recorded 431 for a refused load) standing in for
 SudokuPad: a `Start Puzzle` button, then `svg#svgrenderer`. The tests marked `needs_playwright` need
 Chromium via Playwright but no network, and are skipped when Playwright is not installed; the rest
@@ -21,7 +21,6 @@ import pytest
 from sudokupad_render import codec, render_real
 from sudokupad_render.testkit import (
     ENV,
-    HAR_STORE,
     SCRIPT,
     count_pixels,
     har_entry,
@@ -366,7 +365,7 @@ def _write_atomic(tmp_path, die):
     out = tmp_path / "shot.png"
     crash = f"""
       const fs = require('fs');{_partial_write(die)}
-      try {{ require({HAR_STORE!r}).writeAtomic({str(out)!r}, Buffer.from('0123456789')); }}
+      try {{ require({SCRIPT!r}).writeAtomic({str(out)!r}, Buffer.from('0123456789')); }}
       catch (e) {{ if (e.message !== 'failed mid-write') throw e; }}
     """
     return out, subprocess.run(["node", "-e", crash])
@@ -439,23 +438,22 @@ def test_the_command_line_flags_become_the_shoot_options():
         for argv in (
             ["--local", "a", "b"],
             ["--grid", "--local", "a", "b"],
-            ["--record", "--har", "x.har", "a", "b"],
+            ["--har", "x.har", "a", "b"],
         )
     ]
     assert parsed == [
         {
-            "opts": {"local": True, "grid": False, "record": False, "viewbox": False},
+            "opts": {"local": True, "grid": False, "viewbox": False},
             "args": ["a", "b"],
         },
         {
-            "opts": {"local": True, "grid": True, "record": False, "viewbox": False},
+            "opts": {"local": True, "grid": True, "viewbox": False},
             "args": ["a", "b"],
         },
         {
             "opts": {
                 "local": False,
                 "grid": False,
-                "record": True,
                 "viewbox": False,
                 "har": "x.har",
             },
@@ -506,7 +504,7 @@ def test_screenshot_launches_the_renderer_once_per_kind_with_the_options_it_unde
         {"src": str(scl), "out": str(shots[2][1])},
     ]
     link = [{"src": str(shots[1][0]), "out": str(shots[1][1])}]
-    flags = {"record": False, "requests": "-"}
+    flags = {"requests": "-"}
     assert plain == [
         {
             "opts": {"local": True, "grid": False, "viewbox": False, **flags},

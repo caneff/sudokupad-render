@@ -1,4 +1,6 @@
-"""`render_real.js` renders offline: it replays SudokuPad's app from a HAR and never touches the network.
+"""`render_real.js` replays SudokuPad's app from the shared recording, and only a miss reaches the network.
+
+The tests run with `LIVE_OFFLINE=1` (a miss then fails), except those of a miss, which answer it from loopback.
 
 A stand-in app (`APP_JS`) served from synthetic HAR entries under `https://sudokupad.app/` plays SudokuPad, so
 no test needs the real app, a real recording or a network. It reads its puzzle from the page path (an
@@ -6,12 +8,11 @@ no test needs the real app, a real recording or a network. It reads its puzzle f
 `svg#svgrenderer` whose red channel is `len(puzzle) % 200 + 50`: the colour says which puzzle body it was given.
 """
 
-import base64
 import json
 import subprocess
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,6 @@ import pytest
 from sudokupad_render import codec
 from sudokupad_render.testkit import (
     ENV,
-    HAR_STORE,
     SCRIPT,
     count_pixels,
     har_entry,
@@ -58,6 +58,9 @@ PAGE = (
 SCL = "sclAAAAAAAAAA"  # 13 characters: the stand-in draws it in rgb(63,0,0)
 RED = (63, 0, 0)
 RED_V2 = (73, 0, 0)
+APP_HOSTS = json.loads((Path(__file__).parent / "sudokupad_links.json").read_text())[
+    "hosts"
+]  # every host a link to the app may name
 BINARY = bytes(range(128, 256)) + b"\x00\xff"  # not valid UTF-8
 
 
@@ -140,9 +143,10 @@ def test_the_puzzle_request_wins_over_a_har_entry_for_the_same_url(tmp_path, scl
 
 
 @needs_playwright
-def test_a_scl_link_renders_offline_from_the_same_har(tmp_path):
+@pytest.mark.parametrize("host", APP_HOSTS)
+def test_a_scl_link_renders_offline_from_the_same_har(tmp_path, host):
     url = tmp_path / "p.url.txt"
-    url.write_text(APP + SCL + "?setting-nogrid=1")
+    url.write_text(f"https://{host}/{SCL}?setting-nogrid=1")
     out = tmp_path / "out.png"
     result = render(app_har(tmp_path / "app.har"), str(url), str(out))
     assert result.returncode == 0, result.stderr
@@ -150,14 +154,13 @@ def test_a_scl_link_renders_offline_from_the_same_har(tmp_path):
 
 
 @needs_playwright
-@pytest.mark.parametrize("flags", [[], ["--record"]], ids=["offline", "record"])
 def test_a_short_link_is_refused_telling_the_caller_to_render_the_saved_file(
-    tmp_path, flags
+    tmp_path,
 ):
     url = tmp_path / "short.url.txt"
     url.write_text(APP + "abc123")
     out = tmp_path / "out.png"
-    result = render(app_har(tmp_path / "app.har"), *flags, str(url), str(out))
+    result = render(app_har(tmp_path / "app.har"), str(url), str(out))
     assert result.returncode != 0
     assert "short link" in result.stderr and "abc123" in result.stderr, result.stderr
     assert "fetch it first" in result.stderr
@@ -165,228 +168,112 @@ def test_a_short_link_is_refused_telling_the_caller_to_render_the_saved_file(
 
 
 @needs_playwright
-def test_a_missing_har_is_an_error_naming_the_record_step(tmp_path, scl):
+def test_a_missing_recording_that_cannot_be_made_is_an_error_naming_it(tmp_path, scl):
     har = tmp_path / "none.har"
     result = render(str(har), "--local", scl, str(tmp_path / "out.png"))
     assert result.returncode != 0
-    assert str(har) in result.stderr and "--record" in result.stderr, result.stderr
+    assert str(har) in result.stderr and "no recording" in result.stderr, result.stderr
 
 
-class _App(BaseHTTPRequestHandler):
-    """The stand-in app on loopback, for a recording: any path is the page, plus `app.js` and a third-party script."""
+# The slow file's delay: well past the render's own fixed waits (300 ms of stability and the 1.5 s solved-dialog
+# wait), so a render that did not wait for it would shoot without it on any box.
+SLOW_S = 6
 
-    seen = []
-    version = 1  # which SudokuPad the page and its app.js are
 
-    def do_HEAD(self):
-        self.do_GET(send_body=False)
+class _Files(BaseHTTPRequestHandler):
+    """A loopback host for the files a recording lacks: `lazy.js`, an image, and a slow one."""
 
-    def do_GET(self, send_body=True):
+    seen: list[str] = []
+
+    def do_GET(self):
         type(self).seen.append(self.path)
+        if self.path.startswith("/slow"):
+            time.sleep(SLOW_S)
         body, mime = (
-            (APP_JS_V2 if "v=2" in self.path else APP_JS, "application/javascript")
-            if self.path.startswith("/app.js")
-            else ("window.lazy = 1;", "application/javascript")
-            if self.path.startswith("/lazy.js")
-            else (BINARY, "image/png")
+            (BINARY, "image/png")
             if self.path.startswith("/embedded.png")
-            else (BINARY, "text/html")
-            if self.path.startswith("/bin.dat")  # a font served with the wrong type
-            else (SCL, "text/plain")
-            if self.path.startswith("/api/puzzle/")
-            else (PAGE.replace("v=1", f"v={type(self).version}"), "text/html")
+            else (b"window.lazy = 1;", "application/javascript")
         )
-        body = body if isinstance(body, bytes) else body.encode()
         self.send_response(200)
         self.send_header("Content-Type", mime)
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        if send_body:
-            self.wfile.write(body)
+        self.wfile.write(body)
 
     def log_message(self, format, *args):  # noqa: A002 (the stdlib name)
         pass
 
 
 @pytest.fixture
-def app_server():
-    _App.seen = []
-    _App.version = 1
-    server = HTTPServer(("127.0.0.1", 0), _App)
+def files(online):
+    """The loopback host, with the network allowed."""
+    _Files.seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Files)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield server, _App.seen
+    yield f"http://127.0.0.1:{server.server_port}", _Files.seen
     server.shutdown()
 
 
-def _link(tmp_path, server, name, token):
-    path = tmp_path / f"{name}.url.txt"
-    path.write_text(f"http://127.0.0.1:{server.server_port}/{token}")
-    return str(path)
+def _fresh_har(path, app_js):
+    """A recording the module replays as it is, with the network allowed: written now, so it is not stale, and
+    holding fabric.js, because the module takes a recording without it for incomplete and records SudokuPad over it."""
+    return write_har(
+        path,
+        har_entry(APP + "local-1", PAGE),
+        har_entry(APP + "app.js?v=1", app_js, "application/javascript"),
+        har_entry(APP + "fabric.js", "//", "application/javascript"),
+    )
 
 
 def _urls(har):
-    return [e["request"]["url"] for e in json.loads(open(har).read())["log"]["entries"]]
+    return [
+        e["request"]["url"] for e in json.loads(Path(har).read_text())["log"]["entries"]
+    ]
 
 
 @needs_playwright
-def test_a_recording_renders_online_then_replays_with_the_server_gone(
-    tmp_path, app_server
-):
-    server, seen = app_server
-    har = str(tmp_path / "rec.har")
-    link = _link(tmp_path, server, "a", SCL)
-    online = tmp_path / "online.png"
-    result = render(har, "--record", link, str(online))
-    assert result.returncode == 0, result.stderr
-    assert seen, "the recording never reached the server"
-    urls = _urls(har)
-    assert any("/app.js" in u for u in urls)
-    assert not any("cookiebot" in u for u in urls)
-    server.shutdown()
-    offline = tmp_path / "offline.png"
-    result = render(har, link, str(offline))
-    assert result.returncode == 0, result.stderr
-    assert online.read_bytes() == offline.read_bytes()
-
-
-@needs_playwright
-def test_a_second_recording_adds_to_the_har_instead_of_replacing_it(
-    tmp_path, app_server
-):
-    server, _ = app_server
-    har = str(tmp_path / "rec.har")
-    first = _link(tmp_path, server, "a", "sclAAAAAAAAAAbin")
-    second = _link(tmp_path, server, "b", "sclBBBBBBBBBBlazy")
-    assert render(har, "--record", first, str(tmp_path / "1.png")).returncode == 0
-    assert render(har, "--record", second, str(tmp_path / "2.png")).returncode == 0
-    urls = _urls(har)
-    assert any("/bin.dat" in u for u in urls), urls
-    assert any("/lazy.js" in u for u in urls), urls
-    assert sum(u.split("?")[0].split("/")[-1].startswith("scl") for u in urls) == 1, (
-        urls
-    )  # one copy of the page, not one per puzzle
-
-
-@needs_playwright
-def test_a_recording_never_holds_a_puzzle_body(tmp_path, app_server):
-    server, _ = app_server
-    har = str(tmp_path / "rec.har")
-    result = render(
-        har, "--record", _link(tmp_path, server, "a", "abc123"), str(tmp_path / "1.png")
+@pytest.mark.parametrize(
+    "puzzle,path",
+    [("lazy", "/lazy.js?v=1"), ("img", "/embedded.png")],
+    ids=["a script", "an image asked with HEAD then GET"],
+)
+def test_a_file_the_recording_lacks_is_fetched_and_kept(tmp_path, files, puzzle, path):
+    host, seen = files
+    app = APP_JS.replace("'/lazy.js", f"'{host}/lazy.js").replace(
+        "'/embedded.png'", f"'{host}/embedded.png'"
     )
-    assert result.returncode == 0, result.stderr
-    assert not any("/api/puzzle/" in u for u in _urls(har)), _urls(har)
+    har = _fresh_har(tmp_path / "app.har", app)
+    scl = tmp_path / "p.scl.txt"
+    scl.write_text(SCL + puzzle)
+    first = render(har, "--local", str(scl), str(tmp_path / "1.png"))
+    assert first.returncode == 0, first.stderr
+    assert host + path in _urls(har), _urls(har)
+
+    seen.clear()
+    again = render(har, "--local", str(scl), str(tmp_path / "2.png"))
+
+    assert again.returncode == 0, again.stderr
+    assert seen == []
 
 
 @needs_playwright
-def test_a_binary_file_served_as_text_is_recorded_byte_for_byte(tmp_path, app_server):
-    server, _ = app_server
-    har = str(tmp_path / "rec.har")
-    assert (
-        render(
-            har,
-            "--record",
-            _link(tmp_path, server, "a", "sclAAAAAAAAAAbin"),
-            str(tmp_path / "1.png"),
-        ).returncode
-        == 0
+def test_a_render_waits_for_a_file_that_is_still_on_its_way(tmp_path, files):
+    host, _ = files
+    app = APP_JS.replace(
+        "document.body.appendChild(svg);\n",
+        "document.body.appendChild(svg);\n"
+        f"  fetch('{host}/slow').then(() => {{ const r = document.createElementNS(NS, 'rect');"
+        " r.setAttribute('width', 50); r.setAttribute('height', 50); r.setAttribute('y', 100);"
+        " r.setAttribute('fill', 'rgb(0,255,0)'); svg.appendChild(r); });\n",
     )
-    entries = [
-        e
-        for e in json.load(open(har))["log"]["entries"]
-        if "/bin.dat" in e["request"]["url"]
-    ]
-    assert len(entries) == 1, (
-        entries
-    )  # not also the mangled copy the recorder saw of the fetch
-    content = entries[0]["response"]["content"]
-    assert (
-        content.get("encoding") == "base64"
-        and base64.b64decode(content["text"]) == BINARY
-    ), content
-
-
-@needs_playwright
-def test_an_image_a_puzzle_embeds_is_recorded_and_replays_for_the_head_and_the_get_the_app_makes(
-    tmp_path, app_server
-):
-    server, seen = app_server
-    har = str(tmp_path / "rec.har")
-    link = _link(tmp_path, server, "a", "sclAAAAAAAimg")
-    assert render(har, "--record", link, str(tmp_path / "online.png")).returncode == 0
-    assert any("/embedded.png" in u for u in _urls(har)), _urls(har)
-    server.shutdown()
-
-    offline = render(har, link, str(tmp_path / "offline.png"))
-
-    assert offline.returncode == 0, offline.stderr
-    assert (tmp_path / "online.png").read_bytes() == (
-        tmp_path / "offline.png"
-    ).read_bytes()
-
-
-@needs_playwright
-def test_a_re_recording_after_an_update_replaces_the_old_app_in_the_har(
-    tmp_path, app_server
-):
-    server, _ = app_server
-    har = str(tmp_path / "rec.har")
-    link = _link(tmp_path, server, "a", SCL)
-    assert render(har, "--record", link, str(tmp_path / "v1.png")).returncode == 0
-    _App.version = 2  # SudokuPad ships its next version
-    assert render(har, "--record", link, str(tmp_path / "v2.png")).returncode == 0
-    server.shutdown()
-
-    offline = tmp_path / "offline.png"
-    result = render(har, link, str(offline))
-
+    out = tmp_path / "out.png"
+    scl = tmp_path / "p.scl.txt"
+    scl.write_text(SCL)
+    har = _fresh_har(tmp_path / "app.har", app)
+    result = render(har, "--local", str(scl), str(out))
     assert result.returncode == 0, result.stderr
-    assert count_pixels(offline, RED_V2) > 0 and count_pixels(offline, RED) == 0
-
-
-@needs_playwright
-def test_recorders_finishing_together_all_keep_their_entries(tmp_path):
-    """`mergeHar` reads, merges and renames the HAR; without a lock, recorders that finish together each merge into
-    the same old copy and the last rename drops the others' entries. A large HAR makes the read-to-rename window wide."""
-    har = tmp_path / "shared.har"
-    base = [
-        har_entry(
-            f"https://sudokupad.app/old-{i}.js", "x" * 2000, "application/javascript"
-        )
-        for i in range(3000)
-    ]
-    write_har(har, *base)
-    recorders = 6
-    for i in range(recorders):
-        write_har(
-            tmp_path / f"fresh{i}.rec",
-            har_entry(
-                f"https://sudokupad.app/new-{i}.js", "y", "application/javascript"
-            ),
-        )
-    script = f"""
-      const R = require({HAR_STORE!r}), i = process.argv[1];
-      const at = Number(process.argv[2]); while (Date.now() < at) {{}}
-      R.mergeHar({str(har)!r}, {str(tmp_path)!r} + '/fresh' + i + '.rec');
-    """
-    start = str(int(time.time() * 1000) + 3000)
-    procs = [
-        subprocess.Popen(
-            ["node", "-e", script, "--", str(i), start],
-            env=ENV,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        for i in range(recorders)
-    ]
-    errors = [p.communicate()[1] for p in procs]
-    assert [p.returncode for p in procs] == [0] * recorders, errors
-    urls = _urls(str(har))
-    assert [
-        i for i in range(recorders) if f"https://sudokupad.app/new-{i}.js" not in urls
-    ] == []
-    assert len([u for u in urls if "/old-" in u]) == 3000
-    assert not list(tmp_path.glob("shared.har.*")), list(tmp_path.glob("shared.har.*"))
+    assert count_pixels(out, (0, 255, 0)) > 0
 
 
 HAR_FIXTURES = Path(__file__).parent / "fixtures" / "har"

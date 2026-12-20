@@ -8,6 +8,7 @@ links is in `test_codec.py`, which needs the recording.
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from sudokupad_render import codec
-from sudokupad_render.testkit import har_entry, write_har
+from sudokupad_render.testkit import ENV, har_entry, needs_playwright, write_har
 
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
 
@@ -75,25 +76,66 @@ def test_an_error_thrown_by_the_loader_names_the_input_too(stub_app):
 
 
 @needs_node
-def test_the_loader_reads_the_recording_without_pulling_in_the_screenshot_tool():
-    probe = "require('./sudokupad_loader.js'); console.log(Object.keys(require.cache).map(f => require('path').basename(f)).join(' '))"
-    loaded = subprocess.run(
-        ["node", "-e", probe],
-        cwd=Path(__file__).parent,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
-    assert "har_store.js" in loaded and "render_real.js" not in loaded
+def test_a_decode_reads_the_recording_as_it_stands_and_never_records_it(
+    stub_app, online, tmp_path, monkeypatch
+):
+    """The stand-in recording is incomplete (no fabric.js) and a day old, so the module, if asked, would launch
+    Chromium to record over it. Chromium is pointed at a folder with no browser, so that would fail at once."""
+    two_days_ago = Path(stub_app).stat().st_mtime - 2 * 24 * 3600
+    os.utime(stub_app, (two_days_ago, two_days_ago))
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "no-browsers"))
+    assert codec.decode("fpuzzlesABC", "src").puzzle["seen"] == "fpuzzlesABC"
 
 
 @needs_node
-def test_a_missing_recording_is_an_environment_error_that_names_the_record_step(
+def test_a_recording_that_cannot_be_had_is_an_environment_error_that_says_why(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("SUDOKUPAD_HAR", str(tmp_path / "none.har"))
-    with pytest.raises(RuntimeError, match=r"none\.har.*--record"):
+    with pytest.raises(RuntimeError, match="no recording to replay"):
         codec.decode("fpuzzlesABC", "src")
+
+
+def _run_alone(tmp_path, script, *args, env=None):
+    """`script` run from a folder with no sudokupad-scripts checkout at or above it."""
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    for name in ("shared_recording.js", "sudokupad_links.json", script):
+        shutil.copy(Path(__file__).parent / name, alone / name)
+    return subprocess.run(
+        ["node", str(alone / script), *args],
+        env=env,
+        input="fpuzzlesABC",
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def _names_where_it_looked(result, tmp_path):
+    assert result.returncode != 0
+    assert str(tmp_path / "sudokupad-scripts" / "live" / "cache.mjs") in result.stderr
+    assert "git clone https://github.com/chinstrap45/sudokupad-scripts" in result.stderr
+
+
+@needs_node
+def test_without_the_sibling_checkout_the_loader_names_where_it_looked(tmp_path):
+    _names_where_it_looked(_run_alone(tmp_path, "sudokupad_loader.js"), tmp_path)
+
+
+@needs_playwright
+def test_without_the_sibling_checkout_the_renderer_names_where_it_looked(tmp_path):
+    scl = tmp_path / "p.scl.txt"
+    scl.write_text("sclAAAA")
+    result = _run_alone(
+        tmp_path,
+        "render_real.js",
+        "--local",
+        str(scl),
+        str(tmp_path / "out.png"),
+        env=ENV,
+    )
+    _names_where_it_looked(result, tmp_path)
 
 
 @needs_node
