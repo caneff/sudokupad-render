@@ -33,8 +33,6 @@ from sudokupad_render.testkit import (
     write_har,
 )
 
-pytestmark = pytest.mark.usefixtures("offline")
-
 
 @pytest.fixture(autouse=True)
 def _pages_har(tmp_path_factory, monkeypatch):

@@ -52,7 +52,7 @@ def needs_playwright(test):
 
 def renderer_default_har():
     """The path `render_real.js` and `sudokupad_loader.js` take the recording from: the shared module's `harPath`."""
-    script = f"require({SHARED_RECORDING!r}).sharedRecording().harPath(process.env, require('os').homedir())"
+    script = f"require({SHARED_RECORDING!r}).openRecording().file"
     probe = subprocess.run(
         ["node", "-p", script],
         capture_output=True,

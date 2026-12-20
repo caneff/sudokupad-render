@@ -27,10 +27,9 @@
 // iteration loop stays quick (browser launch amortizes over the batch). Each pair gets a fresh page in its own
 // context, so nothing one puzzle saved (SudokuPad keeps progress in localStorage by puzzle id) reaches the next.
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const util = require('util');
-const { sharedRecording } = require('./shared_recording.js');
+const { openRecording } = require('./shared_recording.js');
 
 const LINKS = JSON.parse(fs.readFileSync(path.join(__dirname, 'sudokupad_links.json'), 'utf8'));   // codec.py reads the same file
 const APP_HOSTS = LINKS.hosts;
@@ -151,17 +150,17 @@ async function applyActions(pg, actions) {
 // Playwright tries routes newest first: the third-party abort, then the HEAD rewrite, then the module's own routes
 // (the recording, else the network). `capture` adds the puzzle's own route after all of them, so the scl a render
 // hands over always beats whatever the recording holds for that URL.
-const BLOCKED_HOSTS = /(^|\.)(cookiebot\.com|googletagmanager\.com|google-analytics\.com|plausible\.io|doubleclick\.net|api\.sudokupad\.com)$/;
+// The trackers the module's own stubs (`routeStubs`: cookiebot, Google Tag Manager, plausible, and SudokuPad's solve
+// counter, which it answers) leave to the network.
+const BLOCKED_HOSTS = /(^|\.)(google-analytics\.com|doubleclick\.net)$/;
 const ENCODED_FORMS = new RegExp(`^(${LINKS.prefixes.join('|')})`);
 const REQUEST_WAIT_MS = 30000;
 
 // `finish` closes the context. `har` is the recording's path, else the module's own.
-async function attachNetwork(pg, { har } = {}) {
-  const cache = sharedRecording();
-  if (har) process.env.SUDOKUPAD_HAR = har;
-  har = cache.harPath(process.env, os.homedir());
+async function attachNetwork(pg, { har }) {
+  const { cache, file } = openRecording(har);
   try { await cache.routeSudokuPad(pg); }
-  catch (e) { throw new Error(`the recording of SudokuPad's app (${har}): ${e.message}`); }
+  catch (e) { throw new Error(`the recording of SudokuPad's app (${file}): ${e.message}`); }
   // SudokuPad HEADs a puzzle's `bgimage` before it draws it. The module keeps only GETs and aborts any other miss,
   // so a HEAD is answered as its GET.
   await pg.route('**', r => r.request().method() === 'HEAD' ? r.fallback({ method: 'GET' }) : r.fallback());
@@ -172,7 +171,7 @@ async function attachNetwork(pg, { har } = {}) {
   pg.on('requestfailed', r => inFlight.delete(r));
   const net = { missing: cache.misses };    // the URLs the module aborted: not recorded, and not to be had
   net.missingMessage = () => net.missing.size
-    ? `not in the recording (${har}) and not fetched: ${[...net.missing].join(' ')}` : '';
+    ? `not in the recording (${file}) and not fetched: ${[...net.missing].join(' ')}` : '';
   // A miss is answered at network speed, so the board can stand still while a file it needs is still on its way.
   net.settled = async () => {
     const until = Date.now() + REQUEST_WAIT_MS;
@@ -197,6 +196,10 @@ function shortLinkId(url) {
   return ENCODED_FORMS.test(token) ? null : token;
 }
 
+// The recording holds the app under `https://sudokupad.app` alone and serves its page for any path there (the module's
+// document route); `www.sudokupad.app` is the same app, so a link on it loads from there too.
+const onAppOrigin = url => url.replace(/^https:\/\/www\.sudokupad\.app\//, 'https://sudokupad.app/');
+
 // The viewBox is how a caller maps cells (64 units each, the grid's corner at 0,0) to pixels of the capture.
 const viewboxFile = out => out.replace(/\.png$/, '') + '.viewbox';
 
@@ -212,6 +215,7 @@ async function capture(pg, src, out, { local, grid, viewbox, net, actions }) {
     const id = shortLinkId(url);
     if (id !== null) throw new Error(`${JSON.stringify(id)} is a short link: expanding it asks SudokuPad's server, which a render never reaches, so fetch it first ` +
       `(codec.load, or the archive's saved scl) and render the saved .scl.txt with --local`);
+    url = onAppOrigin(url);
   }
   const resp = await pg.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   // Online, the server refuses a long load URL (Cloudflare answers Big's 24,846-char one 431) and the page

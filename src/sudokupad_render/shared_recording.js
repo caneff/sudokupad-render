@@ -2,6 +2,7 @@
 // refreshing it (24 h, or SudokuPad's version) and filling it on a miss. Its header documents them. This file finds that
 // module in a sibling checkout and loads it.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const MODULE = path.join('sudokupad-scripts', 'live', 'cache.mjs');
@@ -26,4 +27,12 @@ function sharedRecording() {
   catch (e) { throw new Error(`${file} does not load (${e.message}): run npm install in ${path.dirname(path.dirname(file))}`); }
 }
 
-module.exports = { sharedRecording };
+// The module and the recording's path: `har` when given, else the module's own `harPath`. The module reads its path
+// only from `SUDOKUPAD_HAR` (its routes take no path), so a `--har` reaches it through that variable, set here alone.
+function openRecording(har) {
+  const cache = sharedRecording();
+  if (har) process.env.SUDOKUPAD_HAR = har;
+  return { cache, file: cache.harPath(process.env, os.homedir()) };
+}
+
+module.exports = { sharedRecording, openRecording };

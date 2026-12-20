@@ -159,16 +159,23 @@ def test_a_failed_render_caches_nothing(tmp_path: Path, scl: Path) -> None:
     assert len(launched) == 2
 
 
-def test_a_render_that_adds_to_the_har_is_cached_under_the_har_it_left(
+def test_a_render_during_which_the_har_changes_is_not_cached_and_the_next_one_is(
     tmp_path: Path, scl: Path, har: Path
 ) -> None:
-    def fill_a_miss() -> None:
+    """The change may be this render's own miss or another writer's refresh.
+
+    Either way the png cannot be tied to one HAR, so it is cached under neither the HAR
+    as it stood before the launch nor the one after it.
+    """
+
+    def fill_a_miss() -> None:  # the same entry each time: only launch 1 changes it
         har.write_text('{"log": {"entries": [1]}}')
 
     with no_renderer(draw=True, during=fill_a_miss) as launched:
-        render_real.screenshot([(scl, tmp_path / "a.png", ["vl:1"])])
-        render_real.screenshot([(scl, tmp_path / "b.png", ["vl:1"])])
-    assert len(launched) == 1
+        for name in ("a", "b", "c"):
+            render_real.screenshot([(scl, tmp_path / f"{name}.png", ["vl:1"])])
+    assert len(launched) == 2
+    assert (tmp_path / "c.png").read_text().endswith("launch 2")
 
 
 @needs_node

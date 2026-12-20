@@ -125,7 +125,10 @@ SudokuPad's code, which is not open source, so it never goes in a repo (`*.har` 
   the rules.
 - **A file the recording lacks** (an emoji nobody has drawn, a font, a puzzle's `bgimage`) is fetched and kept.
   With `LIVE_OFFLINE=1`, or when the network cannot answer, the render fails naming the URL and writes no PNG.
-- Cookiebot, analytics, Google Tag Manager and SudokuPad's solve-counter host are aborted and never fail a render.
+- Cookiebot, analytics and Google Tag Manager are aborted and never fail a render; SudokuPad's solve counter is
+  answered with an empty reply, so a render's solve is never counted.
+- A link on `www.sudokupad.app` loads as the same link on `sudokupad.app`, where the recording holds the app.
+- `codec.decode` reads the recording as it stands: it never records or refreshes it, so decoding needs no browser.
 - The page's HTML is served for any puzzle path, because `--local` loads a new `local-<time>` path each time
   and the page is the same document for every id (sudokupad-art `docs/research/2026-10-04-offline-render-har.md`).
   The puzzle request is answered from your file ahead of the HAR, and a HAR never holds one.

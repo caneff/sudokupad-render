@@ -28,8 +28,6 @@ from sudokupad_render.testkit import (
     write_har,
 )
 
-pytestmark = pytest.mark.usefixtures("offline")
-
 APP = "https://sudokupad.app/"
 APP_JS = """
 (async () => {
@@ -60,6 +58,9 @@ PAGE = (
 SCL = "sclAAAAAAAAAA"  # 13 characters: the stand-in draws it in rgb(63,0,0)
 RED = (63, 0, 0)
 RED_V2 = (73, 0, 0)
+APP_HOSTS = json.loads((Path(__file__).parent / "sudokupad_links.json").read_text())[
+    "hosts"
+]  # every host a link to the app may name
 BINARY = bytes(range(128, 256)) + b"\x00\xff"  # not valid UTF-8
 
 
@@ -142,9 +143,10 @@ def test_the_puzzle_request_wins_over_a_har_entry_for_the_same_url(tmp_path, scl
 
 
 @needs_playwright
-def test_a_scl_link_renders_offline_from_the_same_har(tmp_path):
+@pytest.mark.parametrize("host", APP_HOSTS)
+def test_a_scl_link_renders_offline_from_the_same_har(tmp_path, host):
     url = tmp_path / "p.url.txt"
-    url.write_text(APP + SCL + "?setting-nogrid=1")
+    url.write_text(f"https://{host}/{SCL}?setting-nogrid=1")
     out = tmp_path / "out.png"
     result = render(app_har(tmp_path / "app.har"), str(url), str(out))
     assert result.returncode == 0, result.stderr
@@ -173,6 +175,11 @@ def test_a_missing_recording_that_cannot_be_made_is_an_error_naming_it(tmp_path,
     assert str(har) in result.stderr and "no recording" in result.stderr, result.stderr
 
 
+# The slow file's delay: well past the render's own fixed waits (300 ms of stability and the 1.5 s solved-dialog
+# wait), so a render that did not wait for it would shoot without it on any box.
+SLOW_S = 6
+
+
 class _Files(BaseHTTPRequestHandler):
     """A loopback host for the files a recording lacks: `lazy.js`, an image, and a slow one."""
 
@@ -181,7 +188,7 @@ class _Files(BaseHTTPRequestHandler):
     def do_GET(self):
         type(self).seen.append(self.path)
         if self.path.startswith("/slow"):
-            time.sleep(2)
+            time.sleep(SLOW_S)
         body, mime = (
             (BINARY, "image/png")
             if self.path.startswith("/embedded.png")
@@ -199,9 +206,8 @@ class _Files(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def files(monkeypatch):
+def files(online):
     """The loopback host, with the network allowed."""
-    monkeypatch.delitem(ENV, "LIVE_OFFLINE")
     _Files.seen = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Files)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -210,7 +216,8 @@ def files(monkeypatch):
 
 
 def _fresh_har(path, app_js):
-    """A recording the module replays as it is: written now, and holding fabric.js."""
+    """A recording the module replays as it is, with the network allowed: written now, so it is not stale, and
+    holding fabric.js, because the module takes a recording without it for incomplete and records SudokuPad over it."""
     return write_har(
         path,
         har_entry(APP + "local-1", PAGE),

@@ -10,9 +10,8 @@
 // a parse error instead of throwing, so a string result is that failure); exit 2 when the recording cannot be had,
 // holds no loader or holds code that does not load, which is the environment, not the link.
 const crypto = require('crypto');
-const os = require('os');
 const vm = require('vm');
-const { sharedRecording } = require('./shared_recording.js');
+const { openRecording } = require('./shared_recording.js');
 
 // puzpatcher.bundle.js is fpuzzlesdecoder.js, puzzlezipper.js, lzipper.js and puzpatcher.js in one file: it
 // defines `loadFPuzzle` (the f-puzzles converter) and `PuzzleZipper` (the compact-format unzipper) that
@@ -37,12 +36,13 @@ function loadApp(har, recordedFile) {
   return { loader: vm.runInContext('PuzzleLoader', context), logs };
 }
 
-// The shared recording, recorded or refreshed first when it is due. The module does that only on the way to routing a
-// page, so it is handed one that routes nothing.
-async function readApp() {
-  const cache = sharedRecording();
-  await cache.routeSudokuPad({ route: async () => {}, routeFromHAR: async () => {} });
-  return loadApp(cache.readHar(cache.harPath(process.env, os.homedir())), cache.recordedFile);
+// The shared recording as it stands. A decode never records or refreshes it: that launches Chromium and can wait on
+// another run's lock for minutes, and a render (`render_real.js`) does both on its way to the page.
+function readApp() {
+  const { cache, file } = openRecording();
+  const har = cache.readHar(file);
+  if (!har) throw new Error(`no recording to replay at ${file}: any render records it (README, "Offline renders")`);
+  return loadApp(har, cache.recordedFile);
 }
 
 async function parseLink(encoded, { loader, logs }) {
@@ -53,7 +53,7 @@ async function parseLink(encoded, { loader, logs }) {
 
 async function main() {
   let app;
-  try { app = await readApp(); }
+  try { app = readApp(); }
   catch (e) { console.error(e.message); process.exit(2); }
   let input = '';
   for await (const chunk of process.stdin) input += chunk;
