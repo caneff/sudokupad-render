@@ -14,7 +14,11 @@ const { newPage, attachNetwork, loadPuzzle } = require('./render_real.js');
 
 // After the last digit the app opens its solved dialog within a moment; a board it does not solve opens none.
 const DIALOG_WAIT_MS = 3000;
-const SOLVED_TEXT = /solved the puzzle/i;
+// The solved dialog opens under the app's "Congrats" header, and a puzzle's own message replaces only its body. A puzzle
+// with no solution string opens the same header over "Puzzle doesn't include solution" for any conflict-free grid, which
+// is no solve, so that body is refused.
+const SOLVED_TEXT = /Congrats/i;
+const NO_SOLUTION_TEXT = /doesn't include solution/i;
 
 async function typeCells(pg, cells) {
   const bad = await pg.evaluate(cells => {
@@ -40,7 +44,10 @@ async function solveCheck(pg, net, { src, cells }) {
   let solved = true;
   try { await pg.waitForSelector('.dialog', { state: 'visible', timeout: DIALOG_WAIT_MS }); }
   catch (e) { if (e.name !== 'TimeoutError') throw e; solved = false; }
-  if (solved) solved = SOLVED_TEXT.test(await pg.locator('.dialog').first().innerText());
+  if (solved) {
+    const text = await pg.locator('.dialog').first().innerText();
+    solved = SOLVED_TEXT.test(text) && !NO_SOLUTION_TEXT.test(text);
+  }
   const conflicts = await pg.evaluate(() => document.querySelectorAll('#cell-errors > *').length);
   return { solved, conflicts };
 }

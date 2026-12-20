@@ -113,3 +113,29 @@ def test_a_request_the_recording_lacks_fails_the_run_naming_it(tmp_path: Path) -
     path.write_text(codec.dump_scl(p))
     with pytest.raises(RenderError, match=r"not-recorded\.png"):
         solve_check(path, solution_cells(p))
+
+
+@needs_app
+@needs_playwright
+def test_a_puzzle_with_its_own_solved_message_still_reads_as_solved(
+    tmp_path: Path,
+) -> None:
+    p = puzzle()
+    p["metadata"]["msgcorrect"] = "The dark one rises."
+    path = tmp_path / "own-message.scl.txt"
+    path.write_text(codec.dump_scl(p))
+    assert solve_check(path, solution_cells(p)) == SolveResult(solved=True, conflicts=0)
+
+
+@needs_app
+@needs_playwright
+def test_a_puzzle_with_no_solution_string_is_not_read_as_solved(
+    tmp_path: Path,
+) -> None:
+    """The app opens its Congrats dialog for any conflict-free grid of such a puzzle."""
+    p = puzzle()
+    cells = solution_cells(p)
+    del p["metadata"]["solution"]
+    path = tmp_path / "no-solution.scl.txt"
+    path.write_text(codec.dump_scl(p))
+    assert solve_check(path, cells) == SolveResult(solved=False, conflicts=0)
