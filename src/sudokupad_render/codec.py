@@ -30,6 +30,7 @@ ENCODED_PREFIXES = tuple(
 SUDOKUPAD_HOSTS = tuple(_LINKS["hosts"])
 BASE_URL = "https://sudokupad.app/"
 FETCH_TIMEOUT_SECONDS = 15
+LOADER_TIMEOUT_SECONDS = 60
 _SHORT_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -138,7 +139,12 @@ def _sudokupad_parse(encoded: str) -> dict:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=LOADER_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(
+            f"the SudokuPad loader timed out after {LOADER_TIMEOUT_SECONDS} s"
+        ) from e
     except FileNotFoundError as e:
         raise RuntimeError(
             'node is not installed: SudokuPad\'s PuzzleLoader runs in it (README, "Offline renders")'
@@ -147,7 +153,10 @@ def _sudokupad_parse(encoded: str) -> dict:
         raise RuntimeError(run.stderr.strip())
     if run.returncode:
         raise ValueError(run.stderr.strip() or f"the loader exited {run.returncode}")
-    return json.loads(run.stdout)
+    try:
+        return json.loads(run.stdout)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"the SudokuPad loader's output was not JSON: {e}") from e
 
 
 _META_TAG = re.compile(r"(title|author|rules|solution|msgcorrect): ?([\s\S]*)")

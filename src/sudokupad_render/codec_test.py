@@ -5,6 +5,8 @@ import copy
 import http.client
 import io
 import json
+import subprocess
+import sys
 import urllib.error
 from email.message import Message
 from pathlib import Path
@@ -555,6 +557,66 @@ def test_load_expands_the_compact_keys_the_way_sudokupads_zipper_does():
 def test_load_refuses_a_compact_body_with_trailing_junk_naming_the_input():
     with pytest.raises(ValueError, match="the-link"):
         codec.decode(_compact_link("{id:'x',ce:[[,]]}}}garbage"), "the-link")
+
+
+def _loader_ends(
+    monkeypatch: pytest.MonkeyPatch, code: int, stdout: str = "", stderr: str = ""
+) -> None:
+    """Every `subprocess.run` answers as a loader that exited `code`, so no node or recording is needed."""
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda args, **kwargs: subprocess.CompletedProcess(args, code, stdout, stderr),
+    )
+
+
+def test_decode_of_loader_output_that_is_not_json_is_a_runtime_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _loader_ends(monkeypatch, 0, stdout="not json")
+
+    with pytest.raises(RuntimeError, match="not JSON") as raised:
+        codec.decode("fpuzzlesABC", "src")
+
+    assert isinstance(raised.value.__cause__, json.JSONDecodeError)
+
+
+@pytest.mark.parametrize(
+    ("code", "raised", "match"),
+    [
+        pytest.param(1, ValueError, "'the-src' .*bad body", id="bad-body"),
+        pytest.param(2, RuntimeError, "bad body", id="recording-or-node"),
+    ],
+)
+def test_decode_keeps_the_meaning_of_a_nonzero_loader_exit(
+    monkeypatch: pytest.MonkeyPatch, code: int, raised: type[Exception], match: str
+) -> None:
+    _loader_ends(monkeypatch, code, stderr="bad body")
+
+    with pytest.raises(raised, match=match):
+        codec.decode("fpuzzlesABC", "the-src")
+
+
+def test_decode_stops_a_loader_that_runs_past_the_limit_and_names_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = subprocess.run
+
+    def hung(
+        args: list[str], timeout: float | None = None, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        # a real child that outlives the limit, so only the `timeout` `decode` passes can end it in time
+        return run(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+
+    monkeypatch.setattr("subprocess.run", hung)
+    monkeypatch.setattr(codec, "LOADER_TIMEOUT_SECONDS", 0.2)
+
+    with pytest.raises(RuntimeError, match="SudokuPad loader timed out after 0.2 s"):
+        codec.decode("fpuzzlesABC", "src")
 
 
 def test_decode_of_a_body_with_no_known_prefix_raises_a_value_error_naming_the_src():
