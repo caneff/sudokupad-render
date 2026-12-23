@@ -34,8 +34,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 - **Never publish a solution path.** A solve path for a puzzle never goes into
   a gist, artifact or any other public channel, nor into a commit, PR or issue
-  of a public repo. This repo is private, but its work is shared from public
-  places. State renders made for a solve guide are made and kept outside every
+  here or in any other public repo. State renders made for a solve guide are made and kept outside every
   repo.
   (Chris, 2026-10-13: "Never ever publish solution paths"; the ruling covers
   every repo, agent-skills#1627.)

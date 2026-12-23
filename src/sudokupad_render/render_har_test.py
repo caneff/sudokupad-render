@@ -368,7 +368,7 @@ def test_the_renderer_takes_a_prefixed_short_id_for_a_short_link(
 
 
 @needs_playwright
-def test_the_renderer_takes_a_real_encoded_link_for_no_short_link() -> None:
+def test_the_renderer_takes_an_encoded_link_for_no_short_link() -> None:
     links = [
         APP + (CODEC_FIXTURES / name).read_text().strip()
         for name in ("ctc-link.txt", "fpuz-link.txt")

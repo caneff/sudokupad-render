@@ -1,7 +1,6 @@
 """Tests for codec — the puzzle file in and out."""
 
 import contextlib
-import copy
 import http.client
 import io
 import json
@@ -128,7 +127,7 @@ def test_load_joins_an_emoji_that_sudokupad_stored_as_two_utf16_units(
 ):
     """SudokuPad compresses UTF-16 units, so an emoji outside the BMP arrives as a surrogate pair;
     load returns the one character, and the fixture it writes is valid UTF-8."""
-    body = '{"metadata":{"title":"U\ud83e\udedb to N"}}'
+    body = '{"metadata":{"title":"Emoji \ud83e\udedb fixture"}}'
     blob = "scl" + lzstring.LZString().compressToBase64(body)
     monkeypatch.setattr(
         "urllib.request.urlopen",
@@ -136,12 +135,12 @@ def test_load_joins_an_emoji_that_sudokupad_stored_as_two_utf16_units(
     )
     fixture = tmp_path / "source.json"
 
-    assert codec.load("jghn6t39xr", str(fixture), refresh=True) == {
-        "metadata": {"title": "U\U0001fadb to N"}
+    assert codec.load("abcd123xyz", str(fixture), refresh=True) == {
+        "metadata": {"title": "Emoji \U0001fadb fixture"}
     }
     assert (
         json.loads(fixture.read_text(encoding="utf-8"))["metadata"]["title"]
-        == "U\U0001fadb to N"
+        == "Emoji \U0001fadb fixture"
     )
 
 
@@ -155,10 +154,10 @@ def test_load_joins_an_emoji_title_on_the_plain_json_path_without_the_node_loade
 
     monkeypatch.setattr("subprocess.run", no_loader)
     blob = "scl" + lzstring.LZString().compressToBase64(
-        '{"metadata":{"title":"U\ud83e\udedb to N"}}'
+        '{"metadata":{"title":"Emoji \ud83e\udedb fixture"}}'
     )
 
-    assert codec.load(blob) == {"metadata": {"title": "U\U0001fadb to N"}}
+    assert codec.load(blob) == {"metadata": {"title": "Emoji \U0001fadb fixture"}}
 
 
 def _plain_link(body: object) -> str:
@@ -416,31 +415,31 @@ def test_load_decodes_a_ctc_form_as_the_scl_puzzle_without_a_fetch():
 
 
 @needs_app
-def test_load_decodes_a_real_ctc_link():
+def test_load_decodes_a_ctc_link_with_a_metadata_object():
     link = (CODEC_FIXTURES / "ctc-link.txt").read_text().strip()
 
     puzzle = codec.load("https://sudokupad.app/" + link)
 
-    assert puzzle["metadata"]["title"] == "Yeeted Digits"
+    assert puzzle["metadata"]["title"] == "Ctc link fixture"
     assert len(puzzle["cells"]) == 9 and all(len(row) == 9 for row in puzzle["cells"])
     assert puzzle == codec.load("scl" + link.removeprefix("ctc"))
 
 
 @needs_app
-def test_load_converts_a_real_fpuz_link_to_the_scl_puzzle():
+def test_load_converts_an_fpuz_link_to_the_scl_puzzle():
     link = (CODEC_FIXTURES / "fpuz-link.txt").read_text().strip()
 
     puzzle = codec.load("https://sudokupad.app/" + link)
 
-    assert puzzle["metadata"]["title"] == "Trifecta"
-    assert puzzle["metadata"]["author"] == "Jeet Sampat"
+    assert puzzle["metadata"]["title"] == "Fpuz link fixture"
+    assert puzzle["metadata"]["author"] == "nobody"
     assert puzzle["metadata"]["rules"].startswith("Normal Sudoku rules apply.")
     assert len(puzzle["cells"]) == 9 and all(len(row) == 9 for row in puzzle["cells"])
     assert len(puzzle["regions"]) == 9 and all(
         len(region) == 9 for region in puzzle["regions"]
     )
     assert len(puzzle["cages"]) == 8 and all(cage["unique"] for cage in puzzle["cages"])
-    assert puzzle["cages"][0]["cells"][:5] == [[0, 0], [0, 1], [0, 2], [0, 3], [1, 0]]
+    assert puzzle["cages"][0]["cells"][:5] == [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1]]
     assert puzzle["global"] == ["nonconsecutive"]
     assert "size" not in puzzle and "grid" not in puzzle
 
@@ -526,7 +525,7 @@ COMPACT = (
     "l:[{target:'cell-grids',th:4.3,c:#0,wp:[[9,0],[0,0]]}],"
     "u:[{c2:CFCFCF,ct:[-1.5,4.5],w:13,h:1},{borderSize:1.7,c1:#0,c2:#F,r:1,ct:[0.5,-0.5],w:0.886,h:0.886}],"
     "o:[{'stroke-width':0,fs:40.8,te:'?',ct:[-1.24,1.5],h:0,w:0},{fs:40.8,te:3,ct:[1,1],h:0,w:0}],"
-    "ca:[{unique:f,hidden:t,ce:[[0,0],[8,8]]},{v:'title: Position Sums'},{v:'solution: 123'}]}"
+    "ca:[{unique:f,hidden:t,ce:[[0,0],[8,8]]},{v:'title: Toy fixture'},{v:'solution: 123'}]}"
 )
 
 
@@ -559,7 +558,7 @@ def test_load_expands_the_compact_keys_the_way_sudokupads_zipper_does():
         and p["overlays"][0]["stroke-width"] == 0
         and p["overlays"][1]["text"] == 3
     )
-    assert p["metadata"] == {"title": "Position Sums", "solution": "123"}
+    assert p["metadata"] == {"title": "Toy fixture", "solution": "123"}
     assert p["cages"] == [{"unique": False, "hidden": True, "cells": [[0, 0], [8, 8]]}]
 
 
@@ -730,43 +729,19 @@ def test_save_writes_the_url_suffix_after_the_scl_and_one_newline(tmp_path):
     assert url == codec.BASE_URL + codec.dump_scl(PUZZLE) + "?setting-nogrid=true\n"
 
 
-def _as_the_loader_writes_it(source):
-    """A tracked `source.json` (written by the old hand port) with the differences the loader makes: a compact
-    source's `t` title key is `title`, a colour gets its `#`, an empty `cages` is left out, and the rules hold a real
-    newline or quote where the fixture, written before the port decoded string escapes, holds a backslash and an `n` or `'`
-    (docs/research/2026-10-04-puzzleloader-vs-hand-ports.md)."""
-    puzzle = copy.deepcopy(source)
-    puzzle["metadata"]["rules"] = (
-        puzzle["metadata"]["rules"].replace("\\n", "\n").replace("\\'", "'")
-    )
-    if "t" in puzzle["metadata"]:
-        puzzle["metadata"]["title"] = puzzle["metadata"].pop("t")
-    for underlay in puzzle.get("underlays", []):
-        if underlay.get("stroke") == "ffffff":
-            underlay["stroke"] = "#ffffff"
-    if puzzle.get("cages") == []:
-        del puzzle["cages"]
-    return puzzle
-
-
 @needs_app
-@pytest.mark.parametrize(
-    "fixture, source", [("compact-position-sums", "compact-position-sums")]
-)
-def test_a_compact_source_decodes_through_the_loader_to_what_its_tracked_fixture_holds(
-    fixture, source
-):
-    link = (CODEC_FIXTURES / f"{fixture}.txt").read_text().strip()
-    tracked = json.loads((CODEC_FIXTURES / f"{source}.json").read_text())
+def test_a_compact_source_decodes_through_the_loader_to_what_its_tracked_fixture_holds():
+    link = (CODEC_FIXTURES / "compact-link.txt").read_text().strip()
+    tracked = json.loads((CODEC_FIXTURES / "compact-link.json").read_text())
 
-    assert codec.decode(link, fixture).puzzle == _as_the_loader_writes_it(tracked)
+    assert codec.decode(link, "compact-link").puzzle == tracked
 
 
 def test_json_text_is_the_one_on_disk_shape_and_save_writes_it(tmp_path):
-    puzzle = {"metadata": {"title": "U\U0001fadb to N"}, "lines": [1]}
+    puzzle = {"metadata": {"title": "Emoji \U0001fadb fixture"}, "lines": [1]}
     text = codec.json_text(puzzle)
     assert text == (
-        '{\n  "metadata": {\n    "title": "U\U0001fadb to N"\n  },\n  "lines": [\n    1\n  ]\n}'
+        '{\n  "metadata": {\n    "title": "Emoji \U0001fadb fixture"\n  },\n  "lines": [\n    1\n  ]\n}'
     )
     codec.save(puzzle, str(tmp_path / "p"))
     assert (tmp_path / "p.json").read_text(encoding="utf-8") == text
