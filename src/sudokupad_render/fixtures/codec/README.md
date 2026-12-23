@@ -8,8 +8,8 @@ reads. Each has author "nobody" and a title that says it is a fixture.
   decodes to, also written by hand. The rules string holds a `\n` and a `\'` escape.
 - `ctc-link.txt`: a `ctc` link around a plain-JSON 9x9 with a `metadata` object. SudokuPad's own loader
   (`puzzleloader.js`, `PuzzleFormats`: `{prefix: 'scl', alias: ['ctc'], parse: parsePuzzleScl}`) parses `ctc`
-  exactly as `scl`; `codec` still sends a `ctc` link through the loader, which moves a `metadata` object into
-  cages (`codec._hoist_metadata` moves it back).
+  exactly as `scl`. `codec` reads a plain-JSON `scl` body itself and sends a `ctc` link through the loader, so
+  the test that compares the two forms of this body compares those two paths.
 - `fpuz-link.txt`: an `fpuz` link around an f-puzzles 9x9 with title, author, rules, eight nine-cell cages and
   non-consecutive, its base64 percent-encoded. It uses the `fpuz` prefix, not `fpuzzles`; the loader treats them
   as one form (`{prefix: 'fpuz', alias: ['fpuzzles'], parse: parsePuzzleFpuz}`), and `codec_test.py` builds an
