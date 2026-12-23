@@ -163,17 +163,18 @@ _META_TAG = re.compile(r"(title|author|rules|solution|msgcorrect): ?([\s\S]*)")
 
 
 def _hoist_metadata(puzzle: dict) -> dict:
-    """`puzzle` with its metadata cages moved into `metadata`, the shape every caller reads. The loader hands a
-    title, author, rules, solution or solve message back as a cage with no cells and a `name: value` value, which
+    """`puzzle` with its metadata cages moved into `metadata`, the shape every caller reads. A plain-JSON body and the
+    loader both carry a title, author, rules, solution or solve message as a cage with no cells and a `name: value` value, which
     SudokuPad's `App.extractPuzzleMeta` reads at load; this does that move for those five names only (another
     `name: value` cage, a `foglight:` one for instance, stays a cage). A repeated `rules` joins on a newline, any
-    other repeat keeps the last, and an existing `metadata` wins, as it does in `App.extractPuzzleMeta`."""
+    other repeat keeps the last, and an existing `metadata` wins, as it does in `App.extractPuzzleMeta`. A null or
+    empty `metadata` counts as none."""
     all_cages = puzzle.get("cages") or []
     cages, meta = [], {}
     for cage in all_cages:
         tag = (
             _META_TAG.fullmatch(str(cage.get("value", "")))
-            if not cage.get("cells")
+            if isinstance(cage, dict) and not cage.get("cells")
             else None
         )
         if not tag:
@@ -187,15 +188,15 @@ def _hoist_metadata(puzzle: dict) -> dict:
     return {
         **puzzle,
         "cages": cages,
-        "metadata": {**meta, **puzzle.get("metadata", {})},
+        "metadata": {**meta, **(puzzle.get("metadata") or {})},
     }
 
 
 def decode(encoded: str, src: str) -> Decoded:
     """Decompress an encoded string to a `Decoded` SCL puzzle. A plain-JSON `scl…` body is read here; every other
     payload (a `ctc…` or f-puzzles link, a compact JS-literal body from a SudokuMaker or Penpa import) goes through
-    SudokuPad's own loader. Either way the metadata cages come back hoisted (`_hoist_metadata`). Names `src` on any
-    failure, including a body that is not a puzzle object."""
+    SudokuPad's own loader. Either way the metadata cages come back hoisted (`_hoist_metadata`). A `ValueError`
+    (a bad body, including one that is not a puzzle object) names `src`; the loader's `RuntimeError` passes through."""
     prefix = next((p for p in ENCODED_PREFIXES if encoded.startswith(p)), None)
     if prefix is None:
         raise ValueError(

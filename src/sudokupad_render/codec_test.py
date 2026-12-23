@@ -162,7 +162,7 @@ def test_load_joins_an_emoji_title_on_the_plain_json_path_without_the_node_loade
 
 
 def _plain_link(body: object) -> str:
-    return "scl" + lzstring.LZString().compressToBase64(json.dumps(body))
+    return _compact_link(json.dumps(body))
 
 
 def test_load_hoists_the_metadata_cages_of_a_plain_json_scl_body() -> None:
@@ -188,12 +188,22 @@ def test_load_hoists_the_metadata_cages_of_a_plain_json_scl_body() -> None:
         pytest.param({"lines": []}, id="no-cages"),
         pytest.param({"cages": [{"value": "5", "cells": [[0, 0]]}]}, id="sum-cage"),
         pytest.param({"cages": None}, id="null-cages"),
+        pytest.param({"cages": [None, "a"]}, id="cages-that-are-not-objects"),
     ],
 )
 def test_load_leaves_a_plain_json_scl_body_without_metadata_cages_unchanged(
     body: dict[str, object],
 ) -> None:
     assert codec.load(_plain_link(body)) == body
+
+
+@pytest.mark.parametrize("metadata", [None, []], ids=["null", "empty-list"])
+def test_load_reads_a_null_or_empty_metadata_beside_a_title_cage_as_none(
+    metadata: object,
+) -> None:
+    link = _plain_link({"metadata": metadata, "cages": [{"value": "title: T"}]})
+
+    assert codec.load(link)["metadata"] == {"title": "T"}
 
 
 def test_decode_refuses_a_plain_json_list_naming_the_src() -> None:
