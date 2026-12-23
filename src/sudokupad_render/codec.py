@@ -4,11 +4,13 @@ The puzzle file in and out, and nothing about how a puzzle looks or how a build 
 build tooling (outside-cell checks, version manifests, `run_build`) on top of this.
 """
 
+import http.client
 import json
 import os
 import re
 import subprocess
 import typing
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -24,9 +26,20 @@ with open(
     _LINKS = json.load(_f)
 ENCODED_PREFIXES = tuple(
     _LINKS["prefixes"]
-)  # the link forms `load` decodes without a fetch; `fpuzzles` before its prefix `fpuz`
+)  # the encoded puzzle forms (`_holds_a_puzzle` says when a token is one); `fpuzzles` before its prefix `fpuz`
 SUDOKUPAD_HOSTS = tuple(_LINKS["hosts"])
 BASE_URL = "https://sudokupad.app/"
+FETCH_TIMEOUT_SECONDS = 15
+_SHORT_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _holds_a_puzzle(token: str) -> bool:
+    """True when `token` is an encoded puzzle: it has a known prefix and is not a short id that happens to start with
+    one, which is all short-id characters and under `minEncodedLength` (`render_real.js` applies the same rule).
+    That length is 24, the base64 length of the smallest puzzle body, `{"cells":[]}`."""
+    return token.startswith(ENCODED_PREFIXES) and not (
+        len(token) < _LINKS["minEncodedLength"] and _SHORT_ID.fullmatch(token)
+    )
 
 
 def link_token(src: str) -> str:
@@ -38,7 +51,7 @@ def link_token(src: str) -> str:
     if m:
         return urllib.parse.unquote(m.group(1))
     path = urllib.parse.urlsplit(src).path.lstrip("/")
-    if path.startswith(ENCODED_PREFIXES):
+    if _holds_a_puzzle(path.rstrip("/")):
         return path  # an encoded body is base64, which holds `/`: the whole path is the token
     return path.rstrip("/").split("/")[-1]
 
@@ -49,21 +62,36 @@ def encoded_string(src: str) -> str:
     if src.endswith(".txt") or src.endswith(".scl"):
         with open(src) as f:
             text = f.read().strip()
-        if not text.startswith("scl"):
-            raise ValueError(f"{src} does not contain an scl… string")
+        if not text.startswith(ENCODED_PREFIXES):
+            raise ValueError(f"{src} does not contain an encoded puzzle string")
         return text
     if "://" in src and urllib.parse.urlsplit(src).hostname not in SUDOKUPAD_HOSTS:
         raise ValueError(f"not a sudokupad.app link: {src!r}")
     token = link_token(src)
-    if token.startswith(ENCODED_PREFIXES):
+    if _holds_a_puzzle(token):
         return token
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+    if not _SHORT_ID.fullmatch(token):
         raise ValueError(f"unrecognised puzzle link form: {src!r}")
-    with urllib.request.urlopen(f"{BASE_URL}api/puzzle/{token}") as r:
-        blob = r.read().decode().strip()
+    blob = _fetch_blob(token)
     if not blob.startswith("scl"):
         raise ValueError(f"unexpected payload for id={token!r}: {blob[:60]!r}")
     return blob
+
+
+def _fetch_blob(token: str) -> str:
+    """The text the API holds for short id `token`. A refusal, an unreachable host, an unreadable reply or a timeout
+    names the URL and the id in the error it raises."""
+    url = f"{BASE_URL}api/puzzle/{token}"
+    try:
+        with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_SECONDS) as response:
+            return response.read().decode().strip()
+    except urllib.error.HTTPError as e:
+        raise ValueError(f"{url} answered {e.code} {e.reason} for id={token!r}") from e
+    except (OSError, http.client.HTTPException, UnicodeDecodeError) as e:
+        reason = e.reason if isinstance(e, urllib.error.URLError) else e
+        if isinstance(reason, TimeoutError):
+            raise TimeoutError(f"{url} timed out for id={token!r}") from e
+        raise ValueError(f"{url} could not be read for id={token!r}: {reason!r}") from e
 
 
 def shorten(scl):

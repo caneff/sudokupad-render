@@ -8,6 +8,8 @@ no test needs the real app, a real recording or a network. It reads its puzzle f
 `svg#svgrenderer` whose red channel is `len(puzzle) % 200 + 50`: the colour says which puzzle body it was given.
 """
 
+import contextlib
+import io
 import json
 import subprocess
 import threading
@@ -19,6 +21,7 @@ import pytest
 
 from sudokupad_render import codec
 from sudokupad_render.testkit import (
+    CODEC_FIXTURES,
     ENV,
     SCRIPT,
     count_pixels,
@@ -55,9 +58,9 @@ PAGE = (
     "<!doctype html><body style='margin:0;background:#fff'><button>Start Puzzle</button>"
     "<script src='https://consent.cookiebot.com/uc.js'></script><script src='/app.js?v=1'></script></body>"
 )
-SCL = "sclAAAAAAAAAA"  # 13 characters: the stand-in draws it in rgb(63,0,0)
-RED = (63, 0, 0)
-RED_V2 = (73, 0, 0)
+SCL = "scl" + "A" * 21  # 24 characters, the shortest a link takes for a puzzle
+RED = (74, 0, 0)  # what the stand-in draws `SCL` in
+RED_V2 = (84, 0, 0)
 APP_HOSTS = json.loads((Path(__file__).parent / "sudokupad_links.json").read_text())[
     "hosts"
 ]  # every host a link to the app may name
@@ -293,9 +296,13 @@ LINKS = [
     APP + SCL,
     APP + "?puzzle=" + SCL,
     APP + "abc123",
-    APP + "ctcQQ?setting-nogrid=1",
-    APP + "fpuzzlesXYZ",
-    APP + "fpuzXYZ#x",
+    APP + "ctc" + "Q" * 24 + "?setting-nogrid=1",
+    APP + "fpuzzles" + "X" * 24,
+    APP + "fpuz" + "X" * 24 + "#x",
+    APP + "sclab12xyz",
+    APP + "sclN4Ig+w==",  # short, but `+` and `=` are no short-id characters: a body
+    APP + "ctcab12xyz/",
+    APP + "?puzzle=fpuzab12xy",
     APP + "?puzzle=abc123",
     APP + "scf123",
     APP,
@@ -320,11 +327,54 @@ def short_link_ids(links):
 
 
 @needs_playwright
-def test_the_renderer_and_the_codec_agree_on_which_links_name_a_puzzle_by_its_body():
-    """`shortLinkId` (render_real.js) restates `codec.link_token`'s rule; neither may drift from the other."""
+def test_the_renderer_and_the_codec_agree_on_which_links_name_a_puzzle_by_its_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`shortLinkId` (render_real.js) restates the codec's rule; neither may drift from the other."""
+    fetched: list[str] = []
+
+    def fake(url: str, timeout: float) -> contextlib.closing[io.BytesIO]:
+        fetched.append(url)
+        return contextlib.closing(io.BytesIO(b"sclFETCHED"))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+
+    def by_body(link: str) -> bool:
+        """The codec hands the link's own body back, with no fetch and no refusal."""
+        fetched.clear()
+        try:
+            codec.encoded_string(link)
+        except ValueError:
+            return False
+        return not fetched
+
     by_body_js = [token is None for token in short_link_ids(LINKS)]
-    by_body_py = [codec.link_token(u).startswith(codec.ENCODED_PREFIXES) for u in LINKS]
+    by_body_py = [by_body(u) for u in LINKS]
     assert by_body_js == by_body_py, list(zip(LINKS, by_body_js, by_body_py))
+
+
+@needs_playwright
+@pytest.mark.parametrize("short_id", ["sclab12xyz", "ctcab12xyz", "fpuzab12xy"])
+def test_the_renderer_takes_a_prefixed_short_id_for_a_short_link(
+    short_id: str,
+) -> None:
+    links = [
+        APP + short_id,
+        f"https://www.sudokupad.app/{short_id}/",
+        APP + "?puzzle=" + short_id,
+    ]
+
+    assert short_link_ids(links) == [short_id] * len(links)
+
+
+@needs_playwright
+def test_the_renderer_takes_a_real_encoded_link_for_no_short_link() -> None:
+    links = [
+        APP + (CODEC_FIXTURES / name).read_text().strip()
+        for name in ("ctc-link.txt", "fpuz-link.txt")
+    ]
+
+    assert short_link_ids(links) == [None, None]
 
 
 @needs_playwright

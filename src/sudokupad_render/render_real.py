@@ -7,7 +7,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Self
 
 from sudokupad_render import codec
 
@@ -45,7 +45,7 @@ class Shot(NamedTuple):
     actions: Sequence[str] | None = None
 
     @classmethod
-    def of(cls, shot: Sequence) -> Shot:
+    def of(cls, shot: Sequence) -> Self:
         """A `(src, png)` pair or `(src, png, actions)` triple as a `Shot`."""
         src, png, *actions = shot
         return cls(Path(src), Path(png), *actions)

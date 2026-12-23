@@ -387,6 +387,10 @@ def test_a_write_killed_midway_leaves_nothing_at_the_final_name(tmp_path):
     )  # out.<pid>.tmp may remain beside it: a kill cannot clean up
 
 
+# A link that carries its puzzle: under `minEncodedLength` (24) characters it would be a short link, and refused.
+BODY_LINK = "https://sudokupad.app/scl" + "abc" * 7
+
+
 def _loaded_url(tmp_path, src, **opts):
     out = tmp_path / "out.png"
     result = in_browser(f"""
@@ -405,9 +409,7 @@ def scl(tmp_path):
 
 @needs_playwright
 def test_every_load_hides_peeking_sven(tmp_path, scl):
-    assert "setting-hidesvenpeek=1" in _loaded_url(
-        tmp_path, "https://sudokupad.app/sclabc"
-    )
+    assert "setting-hidesvenpeek=1" in _loaded_url(tmp_path, BODY_LINK)
     assert "setting-hidesvenpeek=1" in _loaded_url(tmp_path, scl, local=True)
     assert "setting-hidesvenpeek=1" in _loaded_url(tmp_path, scl, local=True, grid=True)
 
@@ -420,14 +422,14 @@ def test_a_local_render_hides_the_grid_unless_the_caller_asks_for_it(tmp_path, s
 
 @needs_playwright
 def test_a_link_render_keeps_the_grid_setting_its_own_url_carries(tmp_path):
-    assert "nogrid" not in _loaded_url(tmp_path, "https://sudokupad.app/sclabc")
+    assert "nogrid" not in _loaded_url(tmp_path, BODY_LINK)
     assert (
-        _loaded_url(tmp_path, "https://sudokupad.app/sclabc?setting-nogrid")
-        == "https://sudokupad.app/sclabc?setting-nogrid&setting-hidesvenpeek=1"
+        _loaded_url(tmp_path, BODY_LINK + "?setting-nogrid")
+        == BODY_LINK + "?setting-nogrid&setting-hidesvenpeek=1"
     )
     assert (
-        _loaded_url(tmp_path, "https://sudokupad.app/sclabc#x")
-        == "https://sudokupad.app/sclabc?setting-hidesvenpeek=1#x"
+        _loaded_url(tmp_path, BODY_LINK + "#x")
+        == BODY_LINK + "?setting-hidesvenpeek=1#x"
     )
 
 
@@ -481,7 +483,7 @@ def _variants(tmp_path):
     a, b, c = tmp_path / "a.scl.txt", tmp_path / "b.json", tmp_path / "c.url.txt"
     a.write_text("sclA")
     b.write_text(json.dumps({"id": "x", "cells": []}))
-    c.write_text("https://sudokupad.app/sclC")
+    c.write_text(BODY_LINK)
     return [(a, tmp_path / "a.png"), (c, tmp_path / "c.png"), (b, tmp_path / "b.png")]
 
 

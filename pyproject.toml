@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "Chris Neffshade", email = "5097759+caneff@users.noreply.github.com" }
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.11"
 dependencies = [
     "lzstring>=1.0.4",
 ]
@@ -28,7 +28,7 @@ dev = [
 # No strict mode. error-on-warning is the churn-proof strictness lever (beta:
 # don't hardcode a per-rule bump list — new releases would break it).
 [tool.ty.environment]
-python-version = "3.14"
+python-version = "3.11"  # the requires-python floor
 root = ["./src"]
 
 [tool.ty.terminal]

@@ -2,8 +2,12 @@
 
 import contextlib
 import copy
+import http.client
 import io
 import json
+import urllib.error
+from email.message import Message
+from pathlib import Path
 
 import lzstring
 import pytest
@@ -54,7 +58,9 @@ def test_load_with_refresh_fetches_and_rewrites_the_fixture(tmp_path, monkeypatc
     fixture.write_text(json.dumps({"lines": ["stale"]}))
     monkeypatch.setattr(
         "urllib.request.urlopen",
-        lambda url: contextlib.closing(io.BytesIO(codec.dump_scl(PUZZLE).encode())),
+        lambda url, timeout: contextlib.closing(
+            io.BytesIO(codec.dump_scl(PUZZLE).encode())
+        ),
     )
 
     assert codec.load("og8j5c3tiw", str(fixture), refresh=True) == PUZZLE
@@ -124,7 +130,7 @@ def test_load_joins_an_emoji_that_sudokupad_stored_as_two_utf16_units(
     blob = "scl" + lzstring.LZString().compressToBase64(body)
     monkeypatch.setattr(
         "urllib.request.urlopen",
-        lambda url: contextlib.closing(io.BytesIO(blob.encode())),
+        lambda url, timeout: contextlib.closing(io.BytesIO(blob.encode())),
     )
     fixture = tmp_path / "source.json"
 
@@ -154,7 +160,7 @@ def test_load_joins_an_emoji_title_on_the_plain_json_path_without_the_node_loade
 
 
 def _serve(monkeypatch, payload, seen):
-    def fake(url):
+    def fake(url, timeout):
         seen.append(url)
         return contextlib.closing(io.BytesIO(payload.encode()))
 
@@ -167,6 +173,142 @@ def test_load_reads_a_local_scl_file(tmp_path, name):
     path.write_text(codec.dump_scl(PUZZLE) + "\n")
 
     assert codec.load(str(path)) == PUZZLE
+
+
+def test_load_of_a_short_id_passes_the_fetch_timeout_to_urlopen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timeouts: list[float] = []
+
+    def fake(url: str, timeout: float) -> contextlib.closing[io.BytesIO]:
+        timeouts.append(timeout)
+        return contextlib.closing(io.BytesIO(codec.dump_scl(PUZZLE).encode()))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+
+    codec.load("og8j5c3tiw")
+
+    assert timeouts == [15]
+
+
+@pytest.mark.parametrize(
+    ("failure", "raised"),
+    [
+        pytest.param(TimeoutError("timed out"), TimeoutError, id="read-timeout"),
+        pytest.param(
+            urllib.error.URLError(TimeoutError("timed out")),
+            TimeoutError,
+            id="connect-timeout",
+        ),
+        pytest.param(
+            urllib.error.HTTPError("u", 404, "Not Found", Message(), None),
+            ValueError,
+            id="http-404",
+        ),
+        pytest.param(
+            urllib.error.URLError("no route to host"), ValueError, id="unreachable"
+        ),
+        pytest.param(http.client.IncompleteRead(b""), ValueError, id="cut-reply"),
+        pytest.param(
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad byte"),
+            ValueError,
+            id="unreadable",
+        ),
+    ],
+)
+def test_load_names_the_url_and_id_when_the_fetch_fails(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, raised: type[Exception]
+) -> None:
+    def fail(url: str, timeout: float) -> None:
+        raise failure
+
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+
+    with pytest.raises(raised) as caught:
+        codec.load("og8j5c3tiw")
+
+    assert "https://sudokupad.app/api/puzzle/og8j5c3tiw" in str(caught.value)
+    assert "id='og8j5c3tiw'" in str(caught.value)
+    assert caught.value.__cause__ is failure
+    if isinstance(failure, urllib.error.HTTPError):
+        assert "404 Not Found" in str(caught.value)
+
+
+@pytest.mark.parametrize("short_id", ["sclab12xyz", "ctcab12xyz", "fpuzab12xy"])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "{}",
+        "https://sudokupad.app/{}",
+        "https://sudokupad.app/{}/",
+        "https://sudokupad.app/?puzzle={}",
+    ],
+)
+def test_load_fetches_a_short_id_that_starts_like_an_encoded_puzzle(
+    monkeypatch: pytest.MonkeyPatch, short_id: str, form: str
+) -> None:
+    seen: list[str] = []
+    _serve(monkeypatch, codec.dump_scl(PUZZLE), seen)
+
+    assert codec.load(form.format(short_id)) == PUZZLE
+    assert seen == [f"https://sudokupad.app/api/puzzle/{short_id}"]
+
+
+def test_encoded_string_keeps_a_short_prefixed_token_with_a_base64_only_character(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[str] = []
+    _serve(monkeypatch, "sclFETCHED", seen)
+
+    assert codec.encoded_string("sclN4Ig+w==") == "sclN4Ig+w=="
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("token", "fetched"),
+    [("scl" + "a" * 20, True), ("scl" + "a" * 21, False)],
+    ids=["23-is-a-short-id", "24-is-a-puzzle"],
+)
+def test_encoded_string_fetches_a_prefixed_token_only_under_24_characters(
+    monkeypatch: pytest.MonkeyPatch, token: str, fetched: bool
+) -> None:
+    seen: list[str] = []
+    _serve(monkeypatch, "sclFETCHED", seen)
+
+    assert codec.encoded_string(token) == ("sclFETCHED" if fetched else token)
+    assert bool(seen) == fetched
+
+
+@pytest.mark.parametrize(
+    "encoded",
+    [
+        "scl" + "a" * 30,
+        "ctc" + "a" * 30,
+        "fpuz" + "a" * 30,
+        "fpuzzles" + "a" * 30,
+    ],
+    ids=["scl", "ctc", "fpuz", "fpuzzles"],
+)
+@pytest.mark.parametrize("name", ["puzzle.txt", "puzzle.scl"])
+def test_encoded_string_reads_every_encoded_form_from_a_file(
+    tmp_path: Path, name: str, encoded: str
+) -> None:
+    path = tmp_path / name
+    path.write_text(encoded + "\n")
+
+    assert codec.encoded_string(str(path)) == encoded
+
+
+@needs_app
+def test_load_reads_a_ctc_or_fpuzzles_string_from_a_txt_file(tmp_path: Path) -> None:
+    body = lzstring.LZString().compressToBase64(json.dumps(PUZZLE))
+    ctc = tmp_path / "ctc.txt"
+    ctc.write_text("ctc" + body)
+    fpuzzles = tmp_path / "f.txt"
+    fpuzzles.write_text(fpuzzles_link(fpuzzle(title="From a file")))
+
+    assert codec.load(str(ctc)) == PUZZLE
+    assert codec.load(str(fpuzzles))["metadata"]["title"] == "From a file"
 
 
 @pytest.mark.parametrize(
@@ -402,8 +544,8 @@ def test_load_raises_a_clear_error_for_a_malformed_local_file(tmp_path):
     bad = tmp_path / "puzzle.scl.txt"
     bad.write_text("not an scl string")
 
-    with pytest.raises(ValueError, match=str(bad)):
-        codec.load(str(bad))
+    with pytest.raises(ValueError, match=f"{bad} does not contain an encoded"):
+        codec.encoded_string(str(bad))
 
 
 def test_save_report_notes_the_short_link_when_over_limit(tmp_path, capsys):
