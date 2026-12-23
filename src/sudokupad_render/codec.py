@@ -30,6 +30,7 @@ ENCODED_PREFIXES = tuple(
 SUDOKUPAD_HOSTS = tuple(_LINKS["hosts"])
 BASE_URL = "https://sudokupad.app/"
 FETCH_TIMEOUT_SECONDS = 15
+LOADER_TIMEOUT_SECONDS = 60
 _SHORT_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -138,7 +139,12 @@ def _sudokupad_parse(encoded: str) -> dict:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=LOADER_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(
+            f"the SudokuPad loader timed out after {LOADER_TIMEOUT_SECONDS} s"
+        ) from e
     except FileNotFoundError as e:
         raise RuntimeError(
             'node is not installed: SudokuPad\'s PuzzleLoader runs in it (README, "Offline renders")'
@@ -147,23 +153,28 @@ def _sudokupad_parse(encoded: str) -> dict:
         raise RuntimeError(run.stderr.strip())
     if run.returncode:
         raise ValueError(run.stderr.strip() or f"the loader exited {run.returncode}")
-    return json.loads(run.stdout)
+    try:
+        return json.loads(run.stdout)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"the SudokuPad loader's output was not JSON: {e}") from e
 
 
 _META_TAG = re.compile(r"(title|author|rules|solution|msgcorrect): ?([\s\S]*)")
 
 
 def _hoist_metadata(puzzle: dict) -> dict:
-    """`puzzle` with its metadata cages moved into `metadata`, the shape every caller reads. The loader hands a
-    title, author, rules, solution or solve message back as a cage with no cells and a `name: value` value, which
+    """`puzzle` with its metadata cages moved into `metadata`, the shape every caller reads. A plain-JSON body and the
+    loader both carry a title, author, rules, solution or solve message as a cage with no cells and a `name: value` value, which
     SudokuPad's `App.extractPuzzleMeta` reads at load; this does that move for those five names only (another
     `name: value` cage, a `foglight:` one for instance, stays a cage). A repeated `rules` joins on a newline, any
-    other repeat keeps the last, and an existing `metadata` wins, as it does in `App.extractPuzzleMeta`."""
+    other repeat keeps the last, and an existing `metadata` wins, as it does in `App.extractPuzzleMeta`. A null or
+    empty `metadata` counts as none."""
+    all_cages = puzzle.get("cages") or []
     cages, meta = [], {}
-    for cage in puzzle.get("cages", []):
+    for cage in all_cages:
         tag = (
             _META_TAG.fullmatch(str(cage.get("value", "")))
-            if not cage.get("cells")
+            if isinstance(cage, dict) and not cage.get("cells")
             else None
         )
         if not tag:
@@ -172,19 +183,20 @@ def _hoist_metadata(puzzle: dict) -> dict:
             meta["rules"] += "\n" + tag[2]
         else:
             meta[tag[1]] = tag[2]
-    if len(cages) == len(puzzle.get("cages", [])):
+    if len(cages) == len(all_cages):
         return puzzle
     return {
         **puzzle,
         "cages": cages,
-        "metadata": {**meta, **puzzle.get("metadata", {})},
+        "metadata": {**meta, **(puzzle.get("metadata") or {})},
     }
 
 
 def decode(encoded: str, src: str) -> Decoded:
     """Decompress an encoded string to a `Decoded` SCL puzzle. A plain-JSON `scl…` body is read here; every other
     payload (a `ctc…` or f-puzzles link, a compact JS-literal body from a SudokuMaker or Penpa import) goes through
-    SudokuPad's own loader. Names `src` on any failure, including a body that is not a puzzle object."""
+    SudokuPad's own loader. Either way the metadata cages come back hoisted (`_hoist_metadata`). A `ValueError`
+    (a bad body, including one that is not a puzzle object) names `src`; the loader's `RuntimeError` passes through."""
     prefix = next((p for p in ENCODED_PREFIXES if encoded.startswith(p)), None)
     if prefix is None:
         raise ValueError(
@@ -194,12 +206,12 @@ def decode(encoded: str, src: str) -> Decoded:
     try:
         body = _plain_scl(encoded) if prefix == "scl" else None
         if body is None:
-            body = _hoist_metadata(_sudokupad_parse(encoded))
+            body = _sudokupad_parse(encoded)
         if not isinstance(body, dict):
             raise ValueError(
                 f"the body is a {type(body).__name__}, not a puzzle object"
             )
-        return Decoded(body, prefix)
+        return Decoded(_hoist_metadata(body), prefix)
     except (
         AttributeError,
         KeyError,
