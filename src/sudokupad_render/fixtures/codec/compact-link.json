@@ -1,0 +1,154 @@
+{
+  "id": "compact-fixture",
+  "cellSize": 64,
+  "cells": [
+    [
+      {},
+      {},
+      {},
+      {}
+    ],
+    [
+      {},
+      {},
+      {},
+      {}
+    ],
+    [
+      {},
+      {},
+      {},
+      {}
+    ],
+    [
+      {},
+      {},
+      {},
+      {}
+    ]
+  ],
+  "lines": [
+    {
+      "target": "cell-grids",
+      "thickness": 4.3,
+      "color": "#000000",
+      "wayPoints": [
+        [
+          4,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          0
+        ]
+      ]
+    },
+    {
+      "target": "cell-grids",
+      "thickness": 4.3,
+      "color": "#000000",
+      "wayPoints": [
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    }
+  ],
+  "underlays": [
+    {
+      "class": "board-position",
+      "backgroundColor": "#FFFFFF00",
+      "center": [
+        2,
+        2
+      ],
+      "width": 6,
+      "height": 6
+    },
+    {
+      "backgroundColor": "#CFCFCF",
+      "center": [
+        -0.5,
+        2
+      ],
+      "width": 4,
+      "height": 1
+    },
+    {
+      "borderSize": 1.7,
+      "borderColor": "#000000",
+      "backgroundColor": "#FFFFFF",
+      "rounded": 1,
+      "center": [
+        0.5,
+        -0.5
+      ],
+      "width": 0.886,
+      "height": 0.886
+    }
+  ],
+  "overlays": [
+    {
+      "stroke-width": 0,
+      "dominant-baseline": "alphabetic",
+      "fontSize": 40.8,
+      "text": "?",
+      "center": [
+        -0.24,
+        0.5
+      ],
+      "height": 0,
+      "width": 0
+    },
+    {
+      "stroke-width": 0,
+      "fontSize": 21.6,
+      "text": 7,
+      "center": [
+        0.76,
+        -0.5
+      ],
+      "height": 0,
+      "width": 0
+    }
+  ],
+  "cages": [
+    {
+      "unique": false,
+      "hidden": true,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          3,
+          3
+        ]
+      ]
+    }
+  ],
+  "metadata": {
+    "solution": "1234341221434321",
+    "title": "Compact link fixture",
+    "author": "nobody",
+    "rules": "A made-up 4x4 for the codec tests.\n\nThe fixture's second paragraph."
+  }
+}

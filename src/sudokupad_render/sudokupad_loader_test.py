@@ -2,8 +2,8 @@
 of the recorded HAR (`sudokupad_loader.js`).
 
 These tests use a stand-in app (`puzpatcher.bundle.js` and `puzzleloader.js` of a few lines, in a synthetic HAR),
-so they check the harness, not SudokuPad, and need only `node`. What the real loader returns for the real
-links is in `test_codec.py`, which needs the recording.
+so they check the harness, not SudokuPad, and need only `node`. What the real loader returns for the link
+fixtures is in `codec_test.py`, which needs the recording.
 """
 
 import hashlib
