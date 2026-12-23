@@ -36,9 +36,18 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
   a gist, artifact or any other public channel, nor into a commit, PR or issue
   of a public repo. This repo is private, but its work is shared from public
   places. State renders made for a solve guide are made and kept outside every
-  repo; fixtures here use made-up or already-public puzzle states only.
+  repo.
   (Chris, 2026-10-13: "Never ever publish solution paths"; the ruling covers
   every repo, agent-skills#1627.)
+
+## Test puzzles (always on)
+
+- **Test data holds only made-up puzzles or ChinStrap's own** (ChinStrap is
+  Chris's setter name). Nobody else's real puzzle goes into a test, fixture,
+  corpus, benchmark or live test: not its link, id, grid, rules text, solution
+  or picture. A test that needs a real link form encodes a made-up puzzle in
+  that form. (Chris, 2026-12-23: "only use chinstrap puzzles or simulated
+  ones".)
 
 ## Coding standards
 
