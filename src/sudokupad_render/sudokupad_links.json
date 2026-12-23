@@ -1,4 +1,5 @@
 {
   "hosts": ["sudokupad.app", "www.sudokupad.app"],
-  "prefixes": ["scl", "fpuzzles", "fpuz", "ctc"]
+  "prefixes": ["scl", "fpuzzles", "fpuz", "ctc"],
+  "minEncodedLength": 24
 }

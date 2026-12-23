@@ -187,13 +187,16 @@ async function attachNetwork(pg, { har }) {
 
 // A sudokupad.app link that names a puzzle by id, not by its body: SudokuPad's server expands it. Its token rule
 // (the `puzzle=` query, else the path) is `codec.link_token`'s, in Python; `test_render_har.py` checks the two agree.
+// An encoded puzzle has a known prefix and is not a short id that happens to start with one (`codec._holds_a_puzzle`).
+const holdsPuzzle = t => ENCODED_FORMS.test(t) && !(t.length < LINKS.minEncodedLength && /^[A-Za-z0-9_-]+$/.test(t));
 function shortLinkId(url) {
   let u; try { u = new URL(url); } catch { return null; }
   if (!APP_HOSTS.includes(u.hostname)) return null;
   const path = u.pathname.slice(1);
   // An encoded body is base64, which holds `/`: its whole path is the token, as in `codec.link_token`.
-  const token = u.searchParams.get('puzzle') ?? (ENCODED_FORMS.test(path) ? path : path.replace(/\/+$/, '').split('/').pop());
-  return ENCODED_FORMS.test(token) ? null : token;
+  const trimmed = path.replace(/\/+$/, '');
+  const token = u.searchParams.get('puzzle') ?? (holdsPuzzle(trimmed) ? path : trimmed.split('/').pop());
+  return holdsPuzzle(token) ? null : token;
 }
 
 // The recording holds the app under `https://sudokupad.app` alone and serves its page for any path there (the module's

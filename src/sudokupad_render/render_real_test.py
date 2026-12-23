@@ -406,7 +406,7 @@ def scl(tmp_path):
 @needs_playwright
 def test_every_load_hides_peeking_sven(tmp_path, scl):
     assert "setting-hidesvenpeek=1" in _loaded_url(
-        tmp_path, "https://sudokupad.app/sclabc"
+        tmp_path, "https://sudokupad.app/sclabcabcabcabcabcabcabc"
     )
     assert "setting-hidesvenpeek=1" in _loaded_url(tmp_path, scl, local=True)
     assert "setting-hidesvenpeek=1" in _loaded_url(tmp_path, scl, local=True, grid=True)
@@ -420,14 +420,18 @@ def test_a_local_render_hides_the_grid_unless_the_caller_asks_for_it(tmp_path, s
 
 @needs_playwright
 def test_a_link_render_keeps_the_grid_setting_its_own_url_carries(tmp_path):
-    assert "nogrid" not in _loaded_url(tmp_path, "https://sudokupad.app/sclabc")
-    assert (
-        _loaded_url(tmp_path, "https://sudokupad.app/sclabc?setting-nogrid")
-        == "https://sudokupad.app/sclabc?setting-nogrid&setting-hidesvenpeek=1"
+    assert "nogrid" not in _loaded_url(
+        tmp_path, "https://sudokupad.app/sclabcabcabcabcabcabcabc"
     )
     assert (
-        _loaded_url(tmp_path, "https://sudokupad.app/sclabc#x")
-        == "https://sudokupad.app/sclabc?setting-hidesvenpeek=1#x"
+        _loaded_url(
+            tmp_path, "https://sudokupad.app/sclabcabcabcabcabcabcabc?setting-nogrid"
+        )
+        == "https://sudokupad.app/sclabcabcabcabcabcabcabc?setting-nogrid&setting-hidesvenpeek=1"
+    )
+    assert (
+        _loaded_url(tmp_path, "https://sudokupad.app/sclabcabcabcabcabcabcabc#x")
+        == "https://sudokupad.app/sclabcabcabcabcabcabcabc?setting-hidesvenpeek=1#x"
     )
 
 
@@ -481,7 +485,7 @@ def _variants(tmp_path):
     a, b, c = tmp_path / "a.scl.txt", tmp_path / "b.json", tmp_path / "c.url.txt"
     a.write_text("sclA")
     b.write_text(json.dumps({"id": "x", "cells": []}))
-    c.write_text("https://sudokupad.app/sclC")
+    c.write_text("https://sudokupad.app/sclCCCCCCCCCCCCCCCCCCCCC")
     return [(a, tmp_path / "a.png"), (c, tmp_path / "c.png"), (b, tmp_path / "b.png")]
 
 
