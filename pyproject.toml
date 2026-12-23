@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "Chris Neffshade", email = "5097759+caneff@users.noreply.github.com" }
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.11"
 dependencies = [
     "lzstring>=1.0.4",
 ]
