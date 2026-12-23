@@ -420,7 +420,14 @@ def test_load_decodes_a_ctc_link_with_a_metadata_object():
 
     puzzle = codec.load("https://sudokupad.app/" + link)
 
-    assert puzzle["metadata"]["title"] == "Ctc link fixture"
+    assert puzzle["metadata"] == {
+        "title": "Ctc link fixture",
+        "author": "nobody",
+        "rules": "A made-up puzzle for the codec tests.",
+    }
+    assert puzzle["cages"] == [
+        {"cells": [[0, 0], [0, 1]], "value": "9", "unique": True}
+    ]
     assert len(puzzle["cells"]) == 9 and all(len(row) == 9 for row in puzzle["cells"])
     assert puzzle == codec.load("scl" + link.removeprefix("ctc"))
 
@@ -438,8 +445,9 @@ def test_load_converts_an_fpuz_link_to_the_scl_puzzle():
     assert len(puzzle["regions"]) == 9 and all(
         len(region) == 9 for region in puzzle["regions"]
     )
+    assert [0, 3] in puzzle["regions"][0] and [0, 2] in puzzle["regions"][1]
     assert len(puzzle["cages"]) == 8 and all(cage["unique"] for cage in puzzle["cages"])
-    assert puzzle["cages"][0]["cells"][:5] == [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1]]
+    assert puzzle["cages"][0]["cells"][:5] == [[0, 0], [0, 1], [0, 2], [0, 3], [1, 0]]
     assert puzzle["global"] == ["nonconsecutive"]
     assert "size" not in puzzle and "grid" not in puzzle
 
