@@ -159,6 +159,46 @@ def test_load_joins_an_emoji_title_on_the_plain_json_path_without_the_node_loade
     assert codec.load(blob) == {"metadata": {"title": "U\U0001fadb to N"}}
 
 
+def _plain_link(body: object) -> str:
+    return "scl" + lzstring.LZString().compressToBase64(json.dumps(body))
+
+
+def test_load_hoists_the_metadata_cages_of_a_plain_json_scl_body() -> None:
+    link = _plain_link(
+        {
+            "cages": [
+                {"value": "title: T"},
+                {"value": "rules: R"},
+                {"value": "5", "cells": [[0, 0]]},
+            ]
+        }
+    )
+
+    puzzle = codec.load(link)
+
+    assert puzzle["metadata"] == {"title": "T", "rules": "R"}
+    assert puzzle["cages"] == [{"value": "5", "cells": [[0, 0]]}]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"lines": []}, id="no-cages"),
+        pytest.param({"cages": [{"value": "5", "cells": [[0, 0]]}]}, id="sum-cage"),
+        pytest.param({"cages": None}, id="null-cages"),
+    ],
+)
+def test_load_leaves_a_plain_json_scl_body_without_metadata_cages_unchanged(
+    body: dict[str, object],
+) -> None:
+    assert codec.load(_plain_link(body)) == body
+
+
+def test_decode_refuses_a_plain_json_list_naming_the_src() -> None:
+    with pytest.raises(ValueError, match="'the-src' .*not a puzzle object"):
+        codec.decode(_plain_link([1, 2, 3]), "the-src")
+
+
 def _serve(monkeypatch, payload, seen):
     def fake(url, timeout):
         seen.append(url)

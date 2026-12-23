@@ -159,8 +159,9 @@ def _hoist_metadata(puzzle: dict) -> dict:
     SudokuPad's `App.extractPuzzleMeta` reads at load; this does that move for those five names only (another
     `name: value` cage, a `foglight:` one for instance, stays a cage). A repeated `rules` joins on a newline, any
     other repeat keeps the last, and an existing `metadata` wins, as it does in `App.extractPuzzleMeta`."""
+    all_cages = puzzle.get("cages") or []
     cages, meta = [], {}
-    for cage in puzzle.get("cages", []):
+    for cage in all_cages:
         tag = (
             _META_TAG.fullmatch(str(cage.get("value", "")))
             if not cage.get("cells")
@@ -172,7 +173,7 @@ def _hoist_metadata(puzzle: dict) -> dict:
             meta["rules"] += "\n" + tag[2]
         else:
             meta[tag[1]] = tag[2]
-    if len(cages) == len(puzzle.get("cages", [])):
+    if len(cages) == len(all_cages):
         return puzzle
     return {
         **puzzle,
@@ -184,7 +185,8 @@ def _hoist_metadata(puzzle: dict) -> dict:
 def decode(encoded: str, src: str) -> Decoded:
     """Decompress an encoded string to a `Decoded` SCL puzzle. A plain-JSON `scl…` body is read here; every other
     payload (a `ctc…` or f-puzzles link, a compact JS-literal body from a SudokuMaker or Penpa import) goes through
-    SudokuPad's own loader. Names `src` on any failure, including a body that is not a puzzle object."""
+    SudokuPad's own loader. Either way the metadata cages come back hoisted (`_hoist_metadata`). Names `src` on any
+    failure, including a body that is not a puzzle object."""
     prefix = next((p for p in ENCODED_PREFIXES if encoded.startswith(p)), None)
     if prefix is None:
         raise ValueError(
@@ -194,12 +196,12 @@ def decode(encoded: str, src: str) -> Decoded:
     try:
         body = _plain_scl(encoded) if prefix == "scl" else None
         if body is None:
-            body = _hoist_metadata(_sudokupad_parse(encoded))
+            body = _sudokupad_parse(encoded)
         if not isinstance(body, dict):
             raise ValueError(
                 f"the body is a {type(body).__name__}, not a puzzle object"
             )
-        return Decoded(body, prefix)
+        return Decoded(_hoist_metadata(body), prefix)
     except (
         AttributeError,
         KeyError,
