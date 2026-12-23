@@ -300,6 +300,7 @@ LINKS = [
     APP + "fpuzzles" + "X" * 24,
     APP + "fpuz" + "X" * 24 + "#x",
     APP + "sclab12xyz",
+    APP + "sclN4Ig+w==",  # short, but `+` and `=` are no short-id characters: a body
     APP + "ctcab12xyz/",
     APP + "?puzzle=fpuzab12xy",
     APP + "?puzzle=abc123",

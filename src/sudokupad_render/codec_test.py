@@ -188,7 +188,6 @@ def test_load_of_a_short_id_passes_the_fetch_timeout_to_urlopen(
 
     codec.load("og8j5c3tiw")
 
-    assert codec.FETCH_TIMEOUT_SECONDS == 15
     assert timeouts == [15]
 
 
@@ -231,6 +230,8 @@ def test_load_names_the_url_and_id_when_the_fetch_fails(
     assert "https://sudokupad.app/api/puzzle/og8j5c3tiw" in str(caught.value)
     assert "id='og8j5c3tiw'" in str(caught.value)
     assert caught.value.__cause__ is failure
+    if isinstance(failure, urllib.error.HTTPError):
+        assert "404 Not Found" in str(caught.value)
 
 
 @pytest.mark.parametrize("short_id", ["sclab12xyz", "ctcab12xyz", "fpuzab12xy"])
@@ -251,6 +252,16 @@ def test_load_fetches_a_short_id_that_starts_like_an_encoded_puzzle(
 
     assert codec.load(form.format(short_id)) == PUZZLE
     assert seen == [f"https://sudokupad.app/api/puzzle/{short_id}"]
+
+
+def test_encoded_string_keeps_a_short_prefixed_token_with_a_base64_only_character(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[str] = []
+    _serve(monkeypatch, "sclFETCHED", seen)
+
+    assert codec.encoded_string("sclN4Ig+w==") == "sclN4Ig+w=="
+    assert seen == []
 
 
 @pytest.mark.parametrize(
@@ -533,8 +544,8 @@ def test_load_raises_a_clear_error_for_a_malformed_local_file(tmp_path):
     bad = tmp_path / "puzzle.scl.txt"
     bad.write_text("not an scl string")
 
-    with pytest.raises(ValueError, match=str(bad)):
-        codec.load(str(bad))
+    with pytest.raises(ValueError, match=f"{bad} does not contain an encoded"):
+        codec.encoded_string(str(bad))
 
 
 def test_save_report_notes_the_short_link_when_over_limit(tmp_path, capsys):

@@ -26,7 +26,7 @@ with open(
     _LINKS = json.load(_f)
 ENCODED_PREFIXES = tuple(
     _LINKS["prefixes"]
-)  # the link forms `load` decodes without a fetch; `fpuzzles` before its prefix `fpuz`
+)  # the encoded puzzle forms (`_holds_a_puzzle` says when a token is one); `fpuzzles` before its prefix `fpuz`
 SUDOKUPAD_HOSTS = tuple(_LINKS["hosts"])
 BASE_URL = "https://sudokupad.app/"
 FETCH_TIMEOUT_SECONDS = 15
@@ -35,7 +35,8 @@ _SHORT_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 def _holds_a_puzzle(token: str) -> bool:
     """True when `token` is an encoded puzzle: it has a known prefix and is not a short id that happens to start with
-    one, which is all short-id characters and under `minEncodedLength` (`render_real.js` applies the same rule)."""
+    one, which is all short-id characters and under `minEncodedLength` (`render_real.js` applies the same rule).
+    That length is 24, the base64 length of the smallest puzzle body, `{"cells":[]}`."""
     return token.startswith(ENCODED_PREFIXES) and not (
         len(token) < _LINKS["minEncodedLength"] and _SHORT_ID.fullmatch(token)
     )
