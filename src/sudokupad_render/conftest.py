@@ -24,19 +24,6 @@ def refuse_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def own_render_cache(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every test gets an empty render cache.
-
-    So no render of an earlier test or run is served to it.
-    """
-    monkeypatch.setenv(
-        "SUDOKUPAD_RENDER_CACHE", str(tmp_path_factory.mktemp("render-cache"))
-    )
-
-
-@pytest.fixture(autouse=True)
 def offline(monkeypatch: pytest.MonkeyPatch) -> None:
     """The shared recording module never reaches the network (`LIVE_OFFLINE=1`).
 

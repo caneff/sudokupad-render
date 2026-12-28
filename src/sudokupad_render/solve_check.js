@@ -39,7 +39,7 @@ async function typeCells(pg, cells) {
 }
 
 async function solveCheck(pg, net, { src, cells }) {
-  await loadPuzzle(pg, src, { local: true, grid: false, actions: null, net, settings: ['setting-conflictchecker=1'] });
+  await loadPuzzle(pg, src, { local: true, grid: false, net, settings: ['setting-conflictchecker=1'] });
   await typeCells(pg, cells);
   let solved = true;
   try { await pg.waitForSelector('.dialog', { state: 'visible', timeout: DIALOG_WAIT_MS }); }

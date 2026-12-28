@@ -29,6 +29,7 @@ from sudokupad_render.testkit import (
     needs_playwright,
     no_renderer,
     parse_args,
+    renderer_default_har,
     renderer_launches,
     write_har,
 )
@@ -552,3 +553,61 @@ def test_a_renderer_that_fails_with_every_output_written_names_no_output(tmp_pat
         with no_renderer(exit_code=1, stderr="the HAR merge failed"):
             render_real.screenshot(shots)
     assert str(e.value) == "the HAR merge failed" and e.value.png is None
+
+
+@pytest.mark.parametrize(
+    "third", [["vl:1"], None, []], ids=["actions", "none", "empty"]
+)
+def test_screenshot_refuses_a_third_item_before_it_writes_or_launches(
+    tmp_path: Path, third: list[str] | None
+) -> None:
+    shots = _variants(tmp_path)
+    bad = (shots[0][0], tmp_path / "d.png", third)
+    with no_renderer() as launched:
+        with pytest.raises(ValueError, match=r"is not a \(source, png\) pair"):
+            render_real.screenshot([shots[2], bad])
+    assert launched == []
+    assert not render_real.scl_file(shots[2][1]).exists()
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("args", "stdin", "message"),
+    [
+        (["a.scl.txt", "a.png"], "[]", "no src/out pair goes beside it"),
+        ([], "[]", "needs a non-empty JSON list"),
+        ([], '[{"src": "a", "out": "b", "actions": []}]', "entry 1 is not"),
+        ([], '[{"src": "a"}]', "entry 1 is not"),
+        ([], '[{"out": "b"}]', "entry 1 is not"),
+    ],
+    ids=["pairs-beside", "empty", "extra-key", "no-out", "no-src"],
+)
+def test_the_command_refuses_a_malformed_batch_before_launching(
+    args: list[str], stdin: str, message: str
+) -> None:
+    result = subprocess.run(
+        ["node", SCRIPT, "--local", "--requests", "-", *args],
+        env=ENV,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 2
+    assert message in result.stderr
+
+
+@needs_node
+@pytest.mark.parametrize(
+    "env",
+    [{}, {"SUDOKUPAD_HAR": "/somewhere/else.har"}, {"XDG_CACHE_HOME": "/elsewhere"}],
+    ids=["default", "env", "xdg"],
+)
+def test_python_names_the_same_har_as_the_renderer(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+) -> None:
+    for name in ("SUDOKUPAD_HAR", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert render_real.default_har() == Path(renderer_default_har())

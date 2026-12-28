@@ -1,7 +1,7 @@
 [project]
 name = "sudokupad-render"
 version = "0.1.0"
-description = "SudokuPad's offline renderer: draw a puzzle, or a solver state on it, from the HAR-replayed app"
+description = "SudokuPad's offline renderer: draw a puzzle from the HAR-replayed app"
 readme = "README.md"
 authors = [
     { name = "Chris Neffshade", email = "5097759+caneff@users.noreply.github.com" }

@@ -9,9 +9,7 @@
 //            cap is Cloudflare's, and a short link is public). It hides SudokuPad's cell grid ...
 //   --grid   ... unless --grid keeps it (the art builds draw their own grid; the LMD archive wants SudokuPad's)
 //   --har    the recording of SudokuPad's app to replay (default: the one sudokupad-scripts' `live/cache.mjs` names)
-//   --requests  the batch as JSON (`-` reads stdin): a list of {"src", "out", "actions"?}. `actions` makes it a
-//            state render: SudokuPad action strings (`sl:r5c1`, `vl:5`, `cd:3`, `pm:2`, `co:q`, `ds`) applied
-//            through the app's own `act` after the puzzle loads and its dialogs close, then a deselect.
+//   --requests  the batch as JSON (`-` reads stdin): a list of {"src", "out"}.
 //
 // SudokuPad's own app is replayed from a recording that sudokupad-scripts' `live/cache.mjs` owns (`shared_recording.js`):
 // it records a missing one, refreshes a stale one, and fetches and keeps a request the recording lacks. With a fresh,
@@ -105,45 +103,10 @@ function withSettings(url, settings) {
 // Every load hides SudokuPad's peeking-Sven image (`hidesvenpeek`, declared in app-settings.js v0.611.0).
 // A `--local` load also hides the cell grid unless `--grid`: the art builds draw their own, an archive
 // render wants SudokuPad's. A link keeps whatever grid setting its own URL carries.
-// A state render (one with actions) also draws digit outlines, so digits stay legible over solver colours, and
-// turns the conflict checker off, so a candidate a later step removes never shows red.
-const settingsFor = ({ local, grid, actions }) => [
+const settingsFor = ({ local, grid }) => [
   'setting-hidesvenpeek=1',
   ...(local && !grid ? ['setting-nogrid=1'] : []),
-  ...(actions ? ['setting-outlinesondigits=1', 'setting-conflictchecker=0'] : []),
 ];
-
-// Apply `actions` through SudokuPad's `Puzzle.act`, the path typing takes, then deselect. `act` accepts an
-// unknown action, a cell off the board, a colour outside the palette or a mark with nothing selected without a
-// word (it logs, draws nothing or draws grey), so each action is checked first and the first bad one fails the
-// render naming it. An action the app takes that changes nothing (a digit over a given) is not caught.
-const PALETTE = /^[0-9a-t]$/;   // the solver colours, `co:0`-`co:9` and `co:a`-`co:t`
-async function applyActions(pg, actions) {
-  const bad = await pg.evaluate(([actions, palette]) => {
-    const P = Framework.app.puzzle;
-    palette = new RegExp(palette);
-    const why = a => {
-      const [type, arg] = Replay.parseActA(a), kind = Puzzle.ActionShortToLong[type];
-      if (!kind) return 'is not a SudokuPad action';
-      if (['select', 'highlight', 'deselect'].includes(kind) && arg !== undefined) {
-        const named = Puzzle.resolveRC(arg).length;
-        if (!named || P.parseCells(arg).length < named) return 'selects a cell off the board';
-      }
-      if (['value', 'candidates', 'pencilmarks', 'colour', 'clear'].includes(kind) && !P.selectedCells.length) return 'has no cell selected';
-      if (kind === 'colour' && !palette.test(arg)) return 'is not a solver colour (0-9, a-t)';
-      return null;
-    };
-    for (const [i, a] of actions.entries()) {
-      let reason;
-      try { reason = why(a); } catch (e) { reason = `cannot be read: ${e.message}`; }
-      if (reason) return { i, a, reason };
-      P.act(a);
-    }
-    P.act('ds');
-    return null;
-  }, [actions, PALETTE.source]);
-  if (bad) throw new Error(`action ${bad.i + 1}, ${JSON.stringify(bad.a)}, ${bad.reason}`);
-}
 
 // ---- The network: replay SudokuPad's app from the shared recording --------------------------------------------
 //
@@ -207,9 +170,9 @@ const onAppOrigin = url => url.replace(/^https:\/\/www\.sudokupad\.app\//, 'http
 const viewboxFile = out => out.replace(/\.png$/, '') + '.viewbox';
 
 // Open `src` in the replayed app and wait until its board is drawn and any solved dialog is closed.
-async function loadPuzzle(pg, src, { local, grid, actions, net, settings: more = [] }) {
+async function loadPuzzle(pg, src, { local, grid, net, settings: more = [] }) {
   let url;
-  const settings = [...settingsFor({ local, grid, actions }), ...more];
+  const settings = [...settingsFor({ local, grid }), ...more];
   if (local) {
     const scl = fs.readFileSync(src, 'utf8').trim(), id = `local-${Date.now()}`;
     await pg.route(`**/api/puzzle/${id}*`, r => r.fulfill({ status: 200, contentType: 'text/plain', body: scl }));
@@ -239,9 +202,8 @@ async function loadPuzzle(pg, src, { local, grid, actions, net, settings: more =
   await closeSolvedDialog(pg);
 }
 
-async function capture(pg, src, out, { local, grid, viewbox, net, actions }) {
-  await loadPuzzle(pg, src, { local, grid, actions, net });
-  if (actions) { await applyActions(pg, actions); await waitForRender(pg); }
+async function capture(pg, src, out, { local, grid, viewbox, net }) {
+  await loadPuzzle(pg, src, { local, grid, net });
   const board = pg.locator('svg#svgrenderer');
   const box = await board.boundingBox();
   if (!box) throw new Error(`${out}: svg#svgrenderer has no bounding box`);
@@ -295,8 +257,8 @@ function readRequests(opts, args) {
   const isString = x => typeof x === 'string' && x !== '';
   if (!Array.isArray(requests) || !requests.length) throw new Error('--requests needs a non-empty JSON list');
   for (const [i, r] of requests.entries())
-    if (!r || !isString(r.src) || !isString(r.out) || (r.actions !== undefined && !(Array.isArray(r.actions) && r.actions.every(a => typeof a === 'string'))))
-      throw new Error(`--requests entry ${i + 1} is not {"src": <string>, "out": <string>, "actions"?: [<string>, ...]}: ${JSON.stringify(r)}`);
+    if (!r || !isString(r.src) || !isString(r.out) || Object.keys(r).length !== 2)
+      throw new Error(`--requests entry ${i + 1} is not {"src": <string>, "out": <string>}: ${JSON.stringify(r)}`);
   return requests;
 }
 
@@ -315,12 +277,12 @@ async function main() {
   const { chromium } = require('playwright');
   const b = await chromium.launch();
   try {
-    for (const { src, out, actions } of requests) {
+    for (const { src, out } of requests) {
       const pg = await newPage(b);
       let net;
       try {
         net = await attachNetwork(pg, { har: opts.har });
-        await shoot(pg, src, out, { ...opts, actions, net });
+        await shoot(pg, src, out, { ...opts, net });
       } finally { if (net) await net.finish(); }
     }
   } finally { await b.close(); }

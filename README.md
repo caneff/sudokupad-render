@@ -1,7 +1,7 @@
 # sudokupad-render
 
-SudokuPad's offline renderer as a library: draw a puzzle, or a solver state on
-it, with the real app replayed from a HAR.
+SudokuPad's offline renderer as a library: draw a puzzle with the real app
+replayed from a HAR.
 
 Setup, commands and rules for agents: `AGENTS.md`. Spec:
 caneff/sudokupad-art#475.
@@ -20,23 +20,6 @@ caneff/sudokupad-art#475.
 scl file. It runs `render_real.js` with the global `playwright` on `NODE_PATH`, one warm
 browser per launch, and raises `RenderError` naming the first output that failed.
 
-### State renders
-
-    screenshot([("puzzle.scl.txt", "before.png", []),
-                ("puzzle.scl.txt", "after.png", ["sl:r5c1", "vl:5", "ds", "sl:r1c2", "co:q"])])
-
-A triple `(source, png, actions)` is a state render: the action strings go through
-SudokuPad's own `act` after the puzzle loads and its dialogs close, then a deselect, so the
-app draws its blue digits, centre (`cd:`) and corner (`pm:`) marks and solver colours
-(`co:`, palette `0`-`9`, `a`-`t`). `sl:` adds to the selection, so deselect (`ds`) between
-cells. Rows and columns index the puzzle's whole cell array, outside
-cells included: on a puzzle with a row and column of outside cells above and left of the
-core, the core's top-left cell is `r2c2`. A state render also sets `setting-outlinesondigits=1` and
-`setting-conflictchecker=0`. An unknown action, a selection off the board, a colour outside
-the palette, or a mark, colour or clear with nothing selected fails the render, naming the
-output and the action, and writes no PNG. An action the app takes that changes nothing (a
-digit typed over a given) is not caught.
-
 `solve_check(puzzle, cells)` (`solve_check.py`) types a solution the way a solver does and
 reports `SolveResult(solved, conflicts)`: whether SudokuPad's solved dialog opened, and how
 many conflict marks show (the conflict checker stays on). `puzzle` is an scl file and `cells`
@@ -46,28 +29,7 @@ those cells off a decoded puzzle's `metadata.solution`: every cell whose charact
 One browser process per call, because only the first puzzle loaded in a page session takes
 typed input.
 
-Each request loads on a fresh page in its own browser context. State renders are cached
-under `~/.cache/sudokupad-render/` (`$SUDOKUPAD_RENDER_CACHE` moves it), keyed by the
-source's text, the actions, the flags, the HAR's bytes and the renderer's code; a call
-whose every render is cached launches nothing, so it does not refresh a stale HAR either. Renders without actions are not cached.
-
-## Cosmetics
-
-Add arrows, circles and small text labels to a puzzle file, so SudokuPad draws them:
-
-    from sudokupad_render import codec, cosmetics
-    puzzle = codec.load("puzzle.scl.txt")
-    cosmetics.add_line(puzzle, [(0.5, 0.5), (0.5, 3)], color="#ff0000", thickness=8, arrowhead=True)
-    cosmetics.add_overlay(puzzle, (2.5, 2.5), width=1, height=1, background_color="#00000000", border_color="#0000ff", thickness=4, rounded=True)
-    cosmetics.add_text(puzzle, (3.5, 0.5), "A", font_size=40, color="#0000ff")
-    cosmetics.save_scl(puzzle, "out/marked.scl.txt")
-
-Positions are `(row, col)` in cell units: the grid spans `0..N` and a cell's centre is `r + 0.5`.
-A line is stroke-only (`color`, `thickness`, `wayPoints`, `target: "overlay"`); `arrowhead`
-adds a second line of two wings. An overlay is a rectangle drawn in front of the grid
-(`center`, `width`, `height`, `rounded`, `backgroundColor`, and `borderColor` and `thickness`
-when given); SudokuPad fills a 6-digit colour at half opacity; 8 digits with alpha `ff` (`#00ff00ff`) are solid. Text is an overlay of size 0 with `text`,
-`fontSize` (pixels; a cell is 64) and `color`. Render the saved file with `screenshot`.
+Each request loads on a fresh page in its own browser context.
 
 ## The SCL codec
 
@@ -94,8 +56,7 @@ screenshot the real app:
     NODE_PATH="$(npm root -g)" node src/sudokupad_render/render_real.js out/foo.url.txt out/foo_real.png
 
 Usage: `render_real.js [--har <file>] [--local [--grid]] [--viewbox] (<src> <out.png> [<src> <out.png> ...] | --requests <file.json | ->)`.
-`--requests` takes the batch as a JSON list of `{"src", "out", "actions"?}` (`-` reads stdin); an entry with
-`actions` is a state render (above).
+`--requests` takes the batch as a JSON list of `{"src", "out"}` (`-` reads stdin).
 `--viewbox` also writes the board svg's viewBox beside each PNG (`out.viewbox`, `x y w h`; a cell is 64 units, the
 grid's corner is 0,0), which is how sudokupad-art's `render_compare.py --zoom` turns cells into pixels.
 Then read `out/foo_real.png`. It loads the puzzle in Chrome, dismisses the intro
