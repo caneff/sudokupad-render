@@ -18,6 +18,7 @@ ROOT = os.path.dirname(
     os.path.abspath(__file__)
 )  # the package dir: the scripts and fixtures sit here
 SCRIPT = str(render_real.SCRIPT)
+APP_PAGE = str(Path(ROOT) / "app_page.js")
 SHARED_RECORDING = str(Path(ROOT) / "shared_recording.js")
 CODEC_FIXTURES = Path(ROOT) / "fixtures" / "codec"
 
@@ -85,9 +86,9 @@ def parse_args(argv):
 
 
 @contextlib.contextmanager
-def no_renderer(exit_code=0, stderr=""):
+def no_renderer(exit_code=0, stderr="", draws=()):
     """Every launch of `render_real.js` in the block is recorded instead of run: it writes no file and exits
-    `exit_code` having written `stderr`. Yields the list of launches, each
+    `exit_code` having written `stderr`, after drawing only the files in `draws`. Yields the list of launches, each
     `{"argv": <its arguments>, "requests": <its batch>}`."""
     launched, run = [], subprocess.run
 
@@ -96,6 +97,8 @@ def no_renderer(exit_code=0, stderr=""):
             return run(argv, **kw)
         requests = json.loads(kw["input"]) if kw.get("input") else None
         launched.append({"argv": argv[2:], "requests": requests})
+        for path in draws:
+            path.write_bytes(b"png")
         return subprocess.CompletedProcess(argv, exit_code, "", stderr)
 
     with pytest.MonkeyPatch.context() as patch:
@@ -167,12 +170,12 @@ def write_har(path, *entries):
 
 
 def in_browser(body):
-    """Run `body` (async JS, with `pg` a 2x page and `R` the render_real module) in node."""
+    """Run `body` (async JS, with `pg` a 2x page, `R` the render_real module and `A` app_page) in node."""
     script = f"""
-      const {{ chromium }} = require('playwright'), fs = require('fs'), R = require({SCRIPT!r});
+      const {{ chromium }} = require('playwright'), fs = require('fs'), R = require({SCRIPT!r}), A = require({APP_PAGE!r});
       (async () => {{
         const b = await chromium.launch();
-        const pg = await R.newPage(b);
+        const pg = await A.newPage(b);
         try {{ {body} }} finally {{ await b.close(); }}
       }})();
     """

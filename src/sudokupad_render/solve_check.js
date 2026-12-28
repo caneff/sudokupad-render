@@ -10,7 +10,7 @@
 // than reading as an unsolved board. The conflict checker is set on, as for a solver. One puzzle per browser
 // process: a second puzzle loaded in one page session takes no typed input.
 const fs = require('fs');
-const { newPage, attachNetwork, loadPuzzle } = require('./render_real.js');
+const { withAppPage, dialogOpens, loadPuzzle } = require('./app_page.js');
 
 // After the last digit the app opens its solved dialog within a moment; a board it does not solve opens none.
 const DIALOG_WAIT_MS = 3000;
@@ -41,9 +41,7 @@ async function typeCells(pg, cells) {
 async function solveCheck(pg, net, { src, cells }) {
   await loadPuzzle(pg, src, { local: true, grid: false, net, settings: ['setting-conflictchecker=1'] });
   await typeCells(pg, cells);
-  let solved = true;
-  try { await pg.waitForSelector('.dialog', { state: 'visible', timeout: DIALOG_WAIT_MS }); }
-  catch (e) { if (e.name !== 'TimeoutError') throw e; solved = false; }
+  let solved = await dialogOpens(pg, DIALOG_WAIT_MS);
   if (solved) {
     const text = await pg.locator('.dialog').first().innerText();
     solved = SOLVED_TEXT.test(text) && !NO_SOLUTION_TEXT.test(text);
@@ -58,13 +56,11 @@ async function main() {
   const { chromium } = require('playwright');
   const b = await chromium.launch();
   try {
-    const pg = await newPage(b);
-    const net = await attachNetwork(pg, {});
-    try {
+    await withAppPage(b, async (pg, net) => {
       const result = await solveCheck(pg, net, request);
       await net.assertComplete();
       console.log(JSON.stringify(result));
-    } finally { await net.finish(); }
+    });
   } finally { await b.close(); }
 }
 

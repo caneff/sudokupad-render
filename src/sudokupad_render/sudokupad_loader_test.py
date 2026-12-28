@@ -96,16 +96,16 @@ def test_a_recording_that_cannot_be_had_is_an_environment_error_that_says_why(
         codec.decode("fpuzzlesABC", "src")
 
 
-def _run_alone(tmp_path, script, *args, env=None):
+def _run_alone(tmp_path, script, *args, env=None, stdin="fpuzzlesABC"):
     """`script` run from a folder with no sudokupad-scripts checkout at or above it."""
     alone = tmp_path / "alone"
     alone.mkdir()
-    for name in ("shared_recording.js", "sudokupad_links.json", script):
+    for name in ("shared_recording.js", "sudokupad_links.json", "app_page.js", script):
         shutil.copy(Path(__file__).parent / name, alone / name)
     return subprocess.run(
         ["node", str(alone / script), *args],
         env=env,
-        input="fpuzzlesABC",
+        input=stdin,
         capture_output=True,
         text=True,
         timeout=60,
@@ -135,6 +135,14 @@ def test_without_the_sibling_checkout_the_renderer_names_where_it_looked(tmp_pat
         str(tmp_path / "out.png"),
         env=ENV,
     )
+    _names_where_it_looked(result, tmp_path)
+
+
+@needs_playwright
+def test_the_solve_check_runs_without_the_renderers_command_line(tmp_path):
+    """`solve_check.js` copied without `render_real.js` still reaches the recording."""
+    request = '{"src": "p", "cells": []}'
+    result = _run_alone(tmp_path, "solve_check.js", "-", env=ENV, stdin=request)
     _names_where_it_looked(result, tmp_path)
 
 
