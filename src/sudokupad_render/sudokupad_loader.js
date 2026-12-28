@@ -4,7 +4,7 @@
 //
 // `PuzzleLoader.parsePuzzleData(id)` is SudokuPad's own conversion of an encoded body (`scl`, `ctc`, `fpuz`,
 // `fpuzzles`) into puzzle JSON; the app files come from the recording `render_real.js` replays
-// (`shared_recording.js`), never from the repo, because SudokuPad is not open source. docs/research/2026-10-03-sudokupad-puzzleloader-in-node.md has the probe this is built from.
+// (`shared_recording.js`), never from the repo, because SudokuPad is not open source. sudokupad-art docs/research/2026-10-03-sudokupad-puzzleloader-in-node.md has the probe this is built from.
 //
 // Exit 1 and a message on stderr when the body does not parse (`parsePuzzleData` hands the input string back on
 // a parse error instead of throwing, so a string result is that failure); exit 2 when the recording cannot be had,

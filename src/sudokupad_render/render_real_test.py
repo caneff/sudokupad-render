@@ -113,6 +113,7 @@ def _src(tmp_path, kind):
     )
     url = tmp_path / f"{kind}.url.txt"
     url.write_text(html.as_uri())
+    assert ENV is not None
     har = ENV["SUDOKUPAD_HAR"]
     with open(har) as f:
         entries = json.load(f)["log"]["entries"]
@@ -557,7 +558,8 @@ def test_screenshot_refuses_a_third_item_before_it_writes_or_launches(
     bad = (shots[0][0], tmp_path / "d.png", third)
     with no_renderer() as launched:
         with pytest.raises(ValueError, match=r"is not a \(source, png\) pair"):
-            render_real.screenshot([shots[2], bad])
+            # The third item is the fault under test.
+            render_real.screenshot([shots[2], bad])  # ty: ignore[invalid-argument-type]
     assert launched == []
     assert not render_real.scl_file(shots[2][1]).exists()
 
@@ -624,6 +626,7 @@ def test_a_batch_that_fails_early_leaves_no_older_file_of_any_pair(
 def test_a_render_with_no_recording_removes_every_older_output_and_names_the_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    assert ENV is not None
     monkeypatch.setitem(ENV, "SUDOKUPAD_HAR", str(tmp_path / "none.har"))
     one, two = tmp_path / "one.png", tmp_path / "two.png"
     old = [one, two, render_real.viewbox_file(two)]
@@ -650,6 +653,7 @@ def test_a_viewbox_render_to_a_name_that_is_no_png_writes_the_file_python_finds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     src = Path(_src(tmp_path, "viewbox"))
+    assert ENV is not None
     monkeypatch.setenv("SUDOKUPAD_HAR", ENV["SUDOKUPAD_HAR"])
     out = tmp_path / "b.out"
     render_real.screenshot([(src, out)], viewbox=True)

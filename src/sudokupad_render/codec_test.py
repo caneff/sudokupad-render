@@ -4,8 +4,10 @@ import contextlib
 import http.client
 import io
 import json
+import socket
 import subprocess
 import sys
+import time
 import urllib.error
 from email.message import Message
 from pathlib import Path
@@ -105,14 +107,15 @@ def test_shorten_posts_the_scl_to_createlink_and_returns_the_short_id(monkeypatc
     """`shorten` makes a public short link in a real run; here `urlopen` is stubbed, so nothing is sent."""
     sent = []
 
-    def fake_urlopen(req):
-        sent.append(req)
+    def fake_urlopen(req, timeout):
+        sent.append((req, timeout))
         return contextlib.closing(io.BytesIO(b'{"shortid": "abc123xyz0"}'))
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
 
     assert codec.shorten("sclDEADBEEF") == "abc123xyz0"
-    [req] = sent
+    [(req, timeout)] = sent
+    assert timeout == 15
     assert (req.full_url, req.get_method()) == (
         "https://sudokupad.app/admin/createlink",
         "POST",
@@ -242,6 +245,75 @@ def test_load_of_a_short_id_passes_the_fetch_timeout_to_urlopen(
     assert timeouts == [15]
 
 
+def test_shorten_against_a_server_that_never_answers_fails_within_the_time_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A real loopback socket that accepts and never replies, so only the limit `shorten` passes can end it."""
+    monkeypatch.undo()  # this test needs the real `urlopen`, against loopback only
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setattr(
+            codec, "BASE_URL", f"http://127.0.0.1:{server.getsockname()[1]}/"
+        )
+        monkeypatch.setattr(codec, "FETCH_TIMEOUT_SECONDS", 0.2)
+        started = time.monotonic()
+
+        with pytest.raises(TimeoutError, match="may have made the link") as caught:
+            codec.shorten("sclDEADBEEF")
+
+    assert time.monotonic() - started < 5
+    assert "admin/createlink" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("reply", "failure", "match"),
+    [
+        pytest.param(b"<html>no</html>", None, "no short id.*<html>", id="not-json"),
+        pytest.param(b'{"error": 1}', None, "no short id", id="no-shortid-key"),
+        pytest.param(b"[]", None, "no short id", id="not-an-object"),
+        pytest.param(
+            b"",
+            urllib.error.HTTPError("u", 500, "Oops", Message(), None),
+            "createlink answered 500 Oops",
+            id="http-500",
+        ),
+        pytest.param(
+            b"",
+            urllib.error.URLError("no route to host"),
+            "createlink could not be read.*no route",
+            id="unreachable",
+        ),
+    ],
+)
+def test_shorten_names_what_failed(
+    monkeypatch: pytest.MonkeyPatch,
+    reply: bytes,
+    failure: Exception | None,
+    match: str,
+) -> None:
+    def fake(req: object, timeout: float) -> contextlib.closing[io.BytesIO]:
+        if failure:
+            raise failure
+        return contextlib.closing(io.BytesIO(reply))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+
+    with pytest.raises(ValueError, match=match):
+        codec.shorten("sclDEADBEEF")
+
+
+@pytest.mark.parametrize("error", [AssertionError, AttributeError])
+def test_decode_lets_a_programming_error_show(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    def bug(puzzle: dict) -> dict:
+        raise error("a bug")
+
+    monkeypatch.setattr(codec, "_hoist_metadata", bug)
+
+    with pytest.raises(error, match="a bug"):
+        codec.decode(codec.dump_scl(PUZZLE), "src")
+
+
 @pytest.mark.parametrize(
     ("failure", "raised"),
     [
@@ -293,6 +365,7 @@ def test_load_names_the_url_and_id_when_the_fetch_fails(
         "https://sudokupad.app/{}",
         "https://sudokupad.app/{}/",
         "https://sudokupad.app/?puzzle={}",
+        "https://sudokupad.app/?puzzleid={}",
     ],
 )
 def test_load_fetches_a_short_id_that_starts_like_an_encoded_puzzle(
@@ -392,7 +465,12 @@ def test_load_raises_naming_the_id_when_the_api_payload_is_not_scl(monkeypatch):
         codec.load("og8j5c3tiw")
 
 
-def test_load_reads_a_puzzle_query_url_without_a_fetch():
+@pytest.mark.parametrize(
+    "query",
+    ["puzzleid={}", "puzzle={}", "puzzle=abc123&puzzleid={}"],
+    ids=["puzzleid", "puzzle", "puzzleid-wins"],
+)
+def test_load_reads_a_puzzle_query_url_without_a_fetch(query):
     # scl base64 holds `+`, which a query parser would turn into a space
     puzzle = next(
         p
@@ -401,7 +479,7 @@ def test_load_reads_a_puzzle_query_url_without_a_fetch():
     )
     scl = codec.dump_scl(puzzle)
 
-    assert codec.load(f"https://sudokupad.app/?puzzle={scl}") == puzzle
+    assert codec.load("https://sudokupad.app/?" + query.format(scl)) == puzzle
 
 
 @needs_app

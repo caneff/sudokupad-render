@@ -17,7 +17,7 @@ const resolveSrc = s => (!/^https?:/.test(s) && fs.existsSync(s)) ? fs.readFileS
 // SudokuPad exposes no "puzzle loaded" flag on window, and svg#svgrenderer already holds a
 // 24-element placeholder on the first frame, so completion is inferred: the svg's element count
 // and box unchanged for STABLE_MS, with more elements than the placeholder has. The 24 is measured
-// on one puzzle (docs/research/2026-09-28-sudokupad-render-completion-signal.md) and assumed for the
+// on one puzzle (sudokupad-art docs/research/2026-09-28-sudokupad-render-completion-signal.md) and assumed for the
 // rest: a load whose placeholder is larger would be captured early with exit 0.
 const PLACEHOLDER_ELEMENTS = 24;
 const STABLE_MS = 300;
@@ -109,7 +109,7 @@ async function attachNetwork(pg) {
 }
 
 // A sudokupad.app link that names a puzzle by id, not by its body: SudokuPad's server expands it. Its token rule
-// (the `puzzle=` query, else the path) is `codec.link_token`'s, in Python; `render_har_test.py` checks the two agree.
+// (the `puzzleid=` query, else the path, as SudokuPad's `getPuzzleId` reads it) is `codec.link_token`'s, in Python; `render_har_test.py` checks the two agree.
 // An encoded puzzle has a known prefix and is not a short id that happens to start with one (`codec._holds_a_puzzle`).
 const holdsPuzzle = t => ENCODED_FORMS.test(t) && !(t.length < LINKS.minEncodedLength && /^[A-Za-z0-9_-]+$/.test(t));
 function shortLinkId(url) {
@@ -118,8 +118,16 @@ function shortLinkId(url) {
   const path = u.pathname.slice(1);
   // An encoded body is base64, which holds `/`: its whole path is the token, as in `codec.link_token`.
   const trimmed = path.replace(/\/+$/, '');
-  const token = u.searchParams.get('puzzle') ?? (holdsPuzzle(trimmed) ? path : trimmed.split('/').pop());
+  const token = u.searchParams.get('puzzleid') || (holdsPuzzle(trimmed) ? path : trimmed.split('/').pop());
   return holdsPuzzle(token) ? null : token;
+}
+
+// `?puzzle=` is SudokuMaker's parameter. SudokuPad does not read it, so such a link would open nothing and the render
+// would wait out its 30 s: refuse it before the load.
+function refuseUnreadParameter(url) {
+  let u; try { u = new URL(url); } catch { return; }
+  if (APP_HOSTS.includes(u.hostname) && u.searchParams.has('puzzle') && !u.searchParams.get('puzzleid'))
+    throw new Error('the link carries ?puzzle=, which SudokuPad does not read, so it would open nothing: use ?puzzleid=');
 }
 
 // The recording holds the app under `https://sudokupad.app` alone and serves its page for any path there (the module's
@@ -136,6 +144,7 @@ async function loadPuzzle(pg, src, { local, grid, net, settings: more = [] }) {
     url = withSettings(`https://sudokupad.app/${id}`, settings);
   } else {
     url = withSettings(resolveSrc(src), settings);
+    refuseUnreadParameter(url);
     const id = shortLinkId(url);
     if (id !== null) throw new Error(`${JSON.stringify(id)} is a short link: expanding it asks SudokuPad's server, which a render never reaches, so fetch it first ` +
       `(codec.load, or the archive's saved scl) and render the saved .scl.txt with --local`);

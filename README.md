@@ -102,6 +102,8 @@ SudokuPad's code, which is not open source, so it never goes in a repo (`*.har` 
 - The page's HTML is served for any puzzle path, because `--local` loads a new `local-<time>` path each time
   and the page is the same document for every id (sudokupad-art `docs/research/2026-10-04-offline-render-har.md`).
   The puzzle request is answered from your file ahead of the HAR, and a HAR never holds one.
+- **A link names its puzzle by its path or by `?puzzleid=`**, as SudokuPad reads it. A `?puzzle=` link
+  (SudokuMaker's parameter) opens nothing there, so a render refuses it; `codec` still decodes it.
 - **Short links are refused.** Expanding `sudokupad.app/<id>` is the app's request for `api/puzzle/<id>`, a
   lookup on SudokuPad's server. Renders take `.scl.txt` files (`--local`) and links carrying the full
   `scl…`; fetch a short link first (`codec.load`, or the archive's saved scl) and render the saved file.

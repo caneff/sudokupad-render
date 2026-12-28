@@ -16,9 +16,13 @@ from pathlib import Path
 import pytest
 
 from sudokupad_render import codec
-from sudokupad_render.testkit import ENV, har_entry, needs_playwright, write_har
-
-needs_node = pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+from sudokupad_render.testkit import (
+    ENV,
+    har_entry,
+    needs_node,
+    needs_playwright,
+    write_har,
+)
 
 BUNDLE = "const loadFPuzzle = {}; const PuzzleZipper = {};"  # what the real bundle defines for the loader
 LOADER = """
