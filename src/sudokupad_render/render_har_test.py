@@ -35,7 +35,7 @@ from sudokupad_render.testkit import (
 APP = "https://sudokupad.app/"
 APP_JS = """
 (async () => {
-  const id = new URLSearchParams(location.search).get('puzzle') || location.pathname.slice(1);
+  const id = new URLSearchParams(location.search).get('puzzleid') || location.pathname.slice(1);
   const body = /^scl/.test(id) ? id : await (await fetch('/api/puzzle/' + id)).text();
   if (body.includes('bin')) await fetch('/bin.dat?v=1');
   if (body.includes('img')) { await fetch('/embedded.png', { method: 'HEAD' }); await fetch('/embedded.png'); }   // a puzzle's own image (`bgimage`): SudokuPad asks with HEAD, then GET
@@ -82,6 +82,7 @@ def app_har(path, *extra, lazy=True):
 
 
 def render(har, *args, timeout=120):
+    assert ENV is not None
     return subprocess.run(
         ["node", SCRIPT, *args],
         env={**ENV, "SUDOKUPAD_HAR": str(har)},
@@ -158,6 +159,31 @@ def test_a_scl_link_renders_offline_from_the_same_har(tmp_path, host):
     result = render(app_har(tmp_path / "app.har"), str(url), str(out))
     assert result.returncode == 0, result.stderr
     assert count_pixels(out, RED) > 0
+
+
+@needs_playwright
+def test_a_puzzleid_link_renders_the_puzzle_its_query_names(tmp_path: Path) -> None:
+    url = tmp_path / "p.url.txt"
+    url.write_text(f"{APP}?puzzleid={SCL}")
+    out = tmp_path / "out.png"
+    result = render(app_har(tmp_path / "app.har"), str(url), str(out))
+    assert result.returncode == 0, result.stderr
+    assert count_pixels(out, RED) > 0
+
+
+@needs_playwright
+def test_a_puzzle_parameter_link_is_refused_before_the_app_loads(
+    tmp_path: Path,
+) -> None:
+    url = tmp_path / "p.url.txt"
+    url.write_text(f"{APP}?puzzle={SCL}")
+    out = tmp_path / "out.png"
+    started = time.monotonic()
+    result = render(app_har(tmp_path / "app.har"), str(url), str(out))
+    assert result.returncode != 0
+    assert "?puzzle=" in result.stderr and "?puzzleid=" in result.stderr, result.stderr
+    assert time.monotonic() - started < 20  # not the 30 s render wait
+    assert not out.exists()
 
 
 @needs_playwright
@@ -298,7 +324,7 @@ def test_the_solved_fixture_loads_finished_so_the_recording_holds_the_solved_dia
 
 LINKS = [
     APP + SCL,
-    APP + "?puzzle=" + SCL,
+    APP + "?puzzleid=" + SCL,
     APP + "abc123",
     APP + "ctc" + "Q" * 24 + "?setting-nogrid=1",
     APP + "fpuzzles" + "X" * 24,
@@ -306,8 +332,8 @@ LINKS = [
     APP + "sclab12xyz",
     APP + "sclN4Ig+w==",  # short, but `+` and `=` are no short-id characters: a body
     APP + "ctcab12xyz/",
-    APP + "?puzzle=fpuzab12xy",
-    APP + "?puzzle=abc123",
+    APP + "?puzzleid=fpuzab12xy",
+    APP + "?puzzleid=abc123",
     APP + "scf123",
     APP,
     "https://www.sudokupad.app/" + SCL,
@@ -365,7 +391,7 @@ def test_the_renderer_takes_a_prefixed_short_id_for_a_short_link(
     links = [
         APP + short_id,
         f"https://www.sudokupad.app/{short_id}/",
-        APP + "?puzzle=" + short_id,
+        APP + "?puzzleid=" + short_id,
     ]
 
     assert short_link_ids(links) == [short_id] * len(links)
