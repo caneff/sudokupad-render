@@ -18,9 +18,8 @@ ROOT = os.path.dirname(
     os.path.abspath(__file__)
 )  # the package dir: the scripts and fixtures sit here
 SCRIPT = str(render_real.SCRIPT)
-SHARED_RECORDING = str(render_real.SHARED_RECORDING)
+SHARED_RECORDING = str(Path(ROOT) / "shared_recording.js")
 CODEC_FIXTURES = Path(ROOT) / "fixtures" / "codec"
-STATE_FIXTURE = Path(ROOT) / "fixtures" / "state" / "white-dot.json"
 
 
 def _node_env():
@@ -86,25 +85,17 @@ def parse_args(argv):
 
 
 @contextlib.contextmanager
-def no_renderer(exit_code=0, stderr="", draw=False, during=lambda: None):
-    """Every launch of `render_real.js` in the block is recorded instead of run: it exits `exit_code` having
-    written `stderr`. Yields the list of launches, each `{"argv": <its arguments>, "requests": <its batch>}`.
-    `during` runs inside each launch.
-    It writes no file, unless `draw`: then the k-th launch (from 1) writes `<src text>|<actions>|launch <k>` at
-    each request's out, and `0 0 1 1` at its viewbox file under `--viewbox`."""
+def no_renderer(exit_code=0, stderr=""):
+    """Every launch of `render_real.js` in the block is recorded instead of run: it writes no file and exits
+    `exit_code` having written `stderr`. Yields the list of launches, each
+    `{"argv": <its arguments>, "requests": <its batch>}`."""
     launched, run = [], subprocess.run
 
     def record(argv, **kw):
         if list(argv[:2]) != ["node", SCRIPT]:
             return run(argv, **kw)
-        during()
         requests = json.loads(kw["input"]) if kw.get("input") else None
         launched.append({"argv": argv[2:], "requests": requests})
-        for r in (requests or []) if draw else []:
-            body = f"{Path(r['src']).read_text()}|{r.get('actions')}|launch {len(launched)}"
-            Path(r["out"]).write_text(body)
-            if "--viewbox" in argv:
-                render_real.viewbox_file(r["out"]).write_text("0 0 1 1")
         return subprocess.CompletedProcess(argv, exit_code, "", stderr)
 
     with pytest.MonkeyPatch.context() as patch:

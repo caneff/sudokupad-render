@@ -1,9 +1,7 @@
 # sudokupad-render
 
 SudokuPad's offline renderer as a library: it loads a puzzle in the real app,
-replayed from a HAR, and screenshots the board. A state render also applies a
-list of SudokuPad actions (entered digits, centre and corner marks, solver
-colours) before the screenshot. Spec: caneff/sudokupad-art#475.
+replayed from a HAR, and screenshots the board. Spec: caneff/sudokupad-art#475.
 
 ## Agent skills
 
