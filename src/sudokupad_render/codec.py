@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOADER = os.path.join(HERE, "sudokupad_loader.js")
 with open(
     os.path.join(HERE, "sudokupad_links.json")
-) as _f:  # one list for this module and render_real.js
+) as _f:  # one list for this module and app_page.js
     _LINKS = json.load(_f)
 ENCODED_PREFIXES = tuple(
     _LINKS["prefixes"]
@@ -36,7 +36,7 @@ _SHORT_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 def _holds_a_puzzle(token: str) -> bool:
     """True when `token` is an encoded puzzle: it has a known prefix and is not a short id that happens to start with
-    one, which is all short-id characters and under `minEncodedLength` (`render_real.js` applies the same rule).
+    one, which is all short-id characters and under `minEncodedLength` (`app_page.js` applies the same rule).
     That length is 24, the base64 length of the smallest puzzle body, `{"cells":[]}`."""
     return token.startswith(ENCODED_PREFIXES) and not (
         len(token) < _LINKS["minEncodedLength"] and _SHORT_ID.fullmatch(token)
@@ -44,7 +44,7 @@ def _holds_a_puzzle(token: str) -> bool:
 
 
 def link_token(src: str) -> str:
-    """The one token a link carries (`render_real.js`'s `shortLinkId` applies the same rule; `test_render_har.py` checks
+    """The one token a link carries (`app_page.js`'s `shortLinkId` applies the same rule; `render_har_test.py` checks
     the two agree): the `puzzle=` query value of a
     `?puzzle=scl…` URL, else the last path segment with any `?setting-…`
     query dropped."""

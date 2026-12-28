@@ -21,6 +21,7 @@ import pytest
 
 from sudokupad_render import codec
 from sudokupad_render.testkit import (
+    APP_PAGE,
     CODEC_FIXTURES,
     ENV,
     SCRIPT,
@@ -82,8 +83,8 @@ def app_har(path, *extra, lazy=True):
 
 def render(har, *args, timeout=120):
     return subprocess.run(
-        ["node", SCRIPT, "--har", har, *args],
-        env=ENV,
+        ["node", SCRIPT, *args],
+        env={**ENV, "SUDOKUPAD_HAR": str(har)},
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -121,7 +122,9 @@ def test_a_request_missing_from_the_har_fails_the_render_naming_the_url(tmp_path
 
 
 @needs_playwright
-def test_the_puzzle_request_wins_over_a_har_entry_for_the_same_url(tmp_path, scl):
+def test_the_puzzle_request_wins_over_a_har_entry_for_the_same_url(
+    tmp_path, scl, monkeypatch
+):
     out = tmp_path / "out.png"
     har = app_har(
         tmp_path / "app.har",
@@ -129,12 +132,13 @@ def test_the_puzzle_request_wins_over_a_har_entry_for_the_same_url(tmp_path, scl
             APP + "api/puzzle/local-111", "STALE-FROM-THE-HAR-RECORDING", "text/plain"
         ),
     )
+    monkeypatch.setitem(ENV, "SUDOKUPAD_HAR", har)
     result = in_browser(f"""
       const real = Date.now;
-      Date.now = () => new Error().stack.includes('render_real.js') ? 111 : real();     // the page id of this render
+      Date.now = () => new Error().stack.includes('app_page.js') ? 111 : real();     // the page id of this render
       const urls = [];
       pg.on('request', r => urls.push(r.url()));
-      const net = await R.attachNetwork(pg, {{ har: {har!r} }});
+      const net = await A.attachNetwork(pg);
       await R.shoot(pg, {scl!r}, {str(out)!r}, {{ local: true, grid: false, net }});
       await net.finish(true);
       console.log(JSON.stringify(urls));""")
@@ -313,8 +317,8 @@ LINKS = [
 
 
 def short_link_ids(links):
-    """`render_real.js`'s `shortLinkId` for each link, run in node."""
-    script = f"const R = require({SCRIPT!r}); console.log(JSON.stringify(process.argv.slice(1).map(R.shortLinkId)));"
+    """`app_page.js`'s `shortLinkId` for each link, run in node."""
+    script = f"const A = require({APP_PAGE!r}); console.log(JSON.stringify(process.argv.slice(1).map(A.shortLinkId)));"
     return json.loads(
         subprocess.run(
             ["node", "-e", script, "--", *links],
@@ -330,7 +334,7 @@ def short_link_ids(links):
 def test_the_renderer_and_the_codec_agree_on_which_links_name_a_puzzle_by_its_body(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`shortLinkId` (render_real.js) restates the codec's rule; neither may drift from the other."""
+    """`shortLinkId` (app_page.js) restates the codec's rule; neither may drift from the other."""
     fetched: list[str] = []
 
     def fake(url: str, timeout: float) -> contextlib.closing[io.BytesIO]:

@@ -130,7 +130,8 @@ def _render(*pairs):
 
 def _shoot(tmp_path, kind, out, prelude=""):
     return in_browser(f"""{prelude}
-      try {{ await R.shoot(pg, {_src(tmp_path, kind)!r}, {str(out)!r}, {{ local: false, grid: false }}); console.log('accepted'); }}
+      const net = await A.attachNetwork(pg);
+      try {{ await R.shoot(pg, {_src(tmp_path, kind)!r}, {str(out)!r}, {{ local: false, grid: false, net }}); console.log('accepted'); }}
       catch (e) {{ console.log('rejected: ' + e.message); }}""")
 
 
@@ -234,7 +235,7 @@ def test_blank_capture_fails_and_writes_nothing(tmp_path):
 
 @needs_playwright
 def test_a_load_the_recording_answers_with_a_refusal_fails_fast_naming_the_status(
-    tmp_path,
+    tmp_path, monkeypatch
 ):
     """Online, Cloudflare answers SudokuPad's 24 KB URL 431 and no page loads. A replay never reaches that server (every
     sudokupad.app navigation gets the recorded page), so the check is met only for a navigation the recording itself
@@ -246,9 +247,10 @@ def test_a_load_the_recording_answers_with_a_refusal_fails_fast_naming_the_statu
         tmp_path / "refused.har",
         har_entry(url_file.read_text() + "?setting-hidesvenpeek=1", "", status=431),
     )
+    monkeypatch.setitem(ENV, "SUDOKUPAD_HAR", har)
     started = time.monotonic()
     result = subprocess.run(
-        ["node", SCRIPT, "--har", har, str(url_file), str(out)],
+        ["node", SCRIPT, str(url_file), str(out)],
         env=ENV,
         capture_output=True,
         text=True,
@@ -396,7 +398,8 @@ def _loaded_url(tmp_path, src, **opts):
     out = tmp_path / "out.png"
     result = in_browser(f"""
       pg.goto = async url => {{ console.log('LOAD ' + url); throw new Error('stop'); }};
-      try {{ await R.shoot(pg, {json.dumps(str(src))}, {json.dumps(str(out))}, {json.dumps(opts)}); }} catch (e) {{}}""")
+      const net = await A.attachNetwork(pg);
+      try {{ await R.shoot(pg, {json.dumps(str(src))}, {json.dumps(str(out))}, {{ ...{json.dumps(opts)}, net }}); }} catch (e) {{}}""")
     [url] = [l[5:] for l in result.stdout.splitlines() if l.startswith("LOAD ")]
     return url
 
@@ -441,7 +444,6 @@ def test_the_command_line_flags_become_the_shoot_options():
         for argv in (
             ["--local", "a", "b"],
             ["--grid", "--local", "a", "b"],
-            ["--har", "x.har", "a", "b"],
         )
     ]
     assert parsed == [
@@ -451,15 +453,6 @@ def test_the_command_line_flags_become_the_shoot_options():
         },
         {
             "opts": {"local": True, "grid": True, "viewbox": False},
-            "args": ["a", "b"],
-        },
-        {
-            "opts": {
-                "local": False,
-                "grid": False,
-                "viewbox": False,
-                "har": "x.har",
-            },
             "args": ["a", "b"],
         },
     ]
@@ -539,18 +532,17 @@ def test_a_failed_render_raises_the_renderers_own_message_naming_the_output_that
     tmp_path,
 ):
     shots = _variants(tmp_path)[:1] + [(tmp_path / "d.scl.txt", tmp_path / "d.png")]
-    shots[0][1].write_bytes(b"png")  # the first pair drew; a failed pair leaves no png
+    drawn = shots[0][1]  # the first pair draws; a failed pair leaves no png
     with pytest.raises(render_real.RenderError) as e:
-        with no_renderer(exit_code=1, stderr="d.png: capture is blank\n"):
+        with no_renderer(1, "d.png: capture is blank\n", draws=[drawn]):
             render_real.screenshot(shots)
     assert str(e.value) == "d.png: capture is blank" and e.value.png == shots[1][1]
 
 
 def test_a_renderer_that_fails_with_every_output_written_names_no_output(tmp_path):
     shots = _variants(tmp_path)[:1]
-    shots[0][1].write_bytes(b"png")
     with pytest.raises(render_real.RenderError) as e:
-        with no_renderer(exit_code=1, stderr="the HAR merge failed"):
+        with no_renderer(1, "the HAR merge failed", draws=[shots[0][1]]):
             render_real.screenshot(shots)
     assert str(e.value) == "the HAR merge failed" and e.value.png is None
 
@@ -611,3 +603,54 @@ def test_python_names_the_same_har_as_the_renderer(
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     assert render_real.default_har() == Path(renderer_default_har())
+
+
+def test_a_batch_that_fails_early_leaves_no_older_file_of_any_pair(
+    tmp_path: Path,
+) -> None:
+    """The local launch fails, so the link launch never runs: its older files go too."""
+    shots = _variants(tmp_path)[:2]
+    old = [f for _, png in shots for f in (png, render_real.viewbox_file(png))]
+    for f in old:
+        f.write_bytes(b"OLD")
+    with pytest.raises(render_real.RenderError) as e:
+        with no_renderer(1, "no recording"):
+            render_real.screenshot(shots)
+    assert e.value.png == shots[0][1]
+    assert not any(f.exists() for f in old)
+
+
+@needs_playwright
+def test_a_render_with_no_recording_removes_every_older_output_and_names_the_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(ENV, "SUDOKUPAD_HAR", str(tmp_path / "none.har"))
+    one, two = tmp_path / "one.png", tmp_path / "two.png"
+    old = [one, two, render_real.viewbox_file(two)]
+    for f in old:
+        f.write_bytes(b"OLD")
+    result = _render(("--local", "p.scl.txt", str(one)), ("p.scl.txt", str(two)))
+    assert result.returncode == 1
+    assert result.stderr.startswith(f"{one}: "), result.stderr
+    assert not any(f.exists() for f in old)
+
+
+@needs_node
+def test_the_renderer_and_python_name_the_same_viewbox_file() -> None:
+    outs = ["d/a.png", "d/a.out", "d/a.b.png", "d/a.PNG"]
+    script = f"console.log(JSON.stringify(process.argv.slice(1).map(require({SCRIPT!r}).viewboxFile)));"
+    result = subprocess.run(
+        ["node", "-e", script, "--", *outs], capture_output=True, text=True, check=True
+    )
+    assert json.loads(result.stdout) == [str(render_real.viewbox_file(o)) for o in outs]
+
+
+@needs_playwright
+def test_a_viewbox_render_to_a_name_that_is_no_png_writes_the_file_python_finds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = Path(_src(tmp_path, "viewbox"))
+    monkeypatch.setenv("SUDOKUPAD_HAR", ENV["SUDOKUPAD_HAR"])
+    out = tmp_path / "b.out"
+    render_real.screenshot([(src, out)], viewbox=True)
+    assert render_real.viewbox_file(out).read_text() == "-16 -16 288 288"

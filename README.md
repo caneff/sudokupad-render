@@ -55,7 +55,7 @@ screenshot the real app:
     npm i -g playwright && npx playwright install chromium      # once
     NODE_PATH="$(npm root -g)" node src/sudokupad_render/render_real.js out/foo.url.txt out/foo_real.png
 
-Usage: `render_real.js [--har <file>] [--local [--grid]] [--viewbox] (<src> <out.png> [<src> <out.png> ...] | --requests <file.json | ->)`.
+Usage: `render_real.js [--local [--grid]] [--viewbox] (<src> <out.png> [<src> <out.png> ...] | --requests <file.json | ->)`.
 `--requests` takes the batch as a JSON list of `{"src", "out"}` (`-` reads stdin).
 `--viewbox` also writes the board svg's viewBox beside each PNG (`out.viewbox`, `x y w h`; a cell is 64 units, the
 grid's corner is 0,0), which is how sudokupad-art's `render_compare.py --zoom` turns cells into pixels.
@@ -85,7 +85,7 @@ repo's `.venv` finds it too). Set it up once, beside this checkout:
 
     git clone https://github.com/chinstrap45/sudokupad-scripts && (cd sudokupad-scripts && npm install)
 
-The recording is the one `--har <file>` names, else `$SUDOKUPAD_HAR`, else
+The recording is the one `$SUDOKUPAD_HAR` names, else
 `${XDG_CACHE_HOME:-~/.cache}/sudokupad-scripts/live/sudokupad.har`, shared with that repo's live checks. It is
 SudokuPad's code, which is not open source, so it never goes in a repo (`*.har` is git-ignored) or anywhere public.
 

@@ -97,9 +97,14 @@ def screenshot(shots, *, grid=False, viewbox=False):
     pair raises `ValueError` before any file is written. A source is a `.url.txt` (a load link), a `.json` (a
     decoded puzzle, whose scl is left at `scl_file(png)`) or else an scl file. `grid` keeps SudokuPad's cell grid
     on the sources that are not links (a link keeps its own setting); `viewbox` also writes each board's viewBox
-    to `viewbox_file(png)`. Raises `RenderError` at the first output that fails: a failed pair leaves no png and
-    its launch stops there, so that output is the first of the launch without one."""
-    shots = [_as_scl(shot) for shot in [Shot.of(shot) for shot in shots]]
+    to `viewbox_file(png)`. Every png and viewBox file of `shots` is removed before anything is drawn, so a file
+    there was drawn by this call. Raises `RenderError` at the first output that fails: its launch stops there, so
+    that output is the first of the launch without one."""
+    shots = [Shot.of(shot) for shot in shots]
+    for shot in shots:
+        shot.png.unlink(missing_ok=True)
+        viewbox_file(shot.png).unlink(missing_ok=True)
+    shots = [_as_scl(shot) for shot in shots]
     if not shots:
         return
     env = node_env()
@@ -117,7 +122,7 @@ def screenshot(shots, *, grid=False, viewbox=False):
 
 def viewbox_file(png):
     """Where a render with `viewbox` writes the board svg's viewBox for `png`: `out.png` -> `out.viewbox`
-    (`viewboxFile` in the script; `test_render_real.py` checks the two agree)."""
+    (`viewboxFile` in the script; `render_real_test.py` checks the two agree)."""
     return Path(png).with_suffix(".viewbox")
 
 

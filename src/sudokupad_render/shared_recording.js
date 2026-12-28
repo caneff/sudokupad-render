@@ -27,12 +27,10 @@ function sharedRecording() {
   catch (e) { throw new Error(`${file} does not load (${e.message}): run npm install in ${path.dirname(path.dirname(file))}`); }
 }
 
-// The module and the recording's path: `har` when given, else the module's own `harPath`. The module reads its path
-// only from `SUDOKUPAD_HAR` (its routes take no path), so a `--har` reaches it through that variable, set here alone.
-function openRecording(har) {
+// The module and the recording's path, its own `harPath`: `$SUDOKUPAD_HAR`, else its cache file.
+function openRecording() {
   const cache = sharedRecording();
-  if (har) process.env.SUDOKUPAD_HAR = har;
   return { cache, file: cache.harPath(process.env, os.homedir()) };
 }
 
-module.exports = { sharedRecording, openRecording };
+module.exports = { openRecording };
